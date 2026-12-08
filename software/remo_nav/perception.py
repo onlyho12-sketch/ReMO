@@ -33,6 +33,7 @@ class Scene:
     front_tall_mm: float   # 정면 통로에서 넘을 수 없는 장애물까지 거리 (범퍼 기준)
     front_any_mm: float    # 정면 통로에서 가장 가까운 장애물까지 거리
     front_class: str       # clear / low / tall
+    color_pts: np.ndarray = None   # 이번 프레임 웹캠 점 (기억 없음). 색 모드면 색 물체만 → 게이트가 씀
 
 
 def corridor_clearance(pts: np.ndarray, heading: float, half_w: float, front_offset: float) -> float:
@@ -120,8 +121,8 @@ class Perception:
         self.half_l = cfg.robot.length_mm / 2
         self.tof_half_fov = math.radians(getattr(cfg.tof, "fov_deg", 25) / 2)
         self.promote_r = 250.0
-        # camera.detect: blue → 웹캠이 본 파란 물체만 장애물 (돌아감). 라이다는 부딪히기 직전 안전용으로만
-        self.blue_only = str(getattr(cfg.camera, "detect", "floor")).lower() == "blue"
+        # camera.detect: blue / orange / blue,orange → 웹캠이 본 색 물체만 장애물. 라이다는 부딪히기 직전 안전용으로만
+        self.blue_only = str(getattr(cfg.camera, "detect", "floor")).lower().strip() != "floor"
         self.lidar_guard = float(getattr(cfg.camera, "blue_lidar_guard_mm", 250))
 
     def update(self, lidar_pts, tof_mm, vision_pts, status, v_cmd, dt, now) -> Scene:
@@ -168,7 +169,7 @@ class Perception:
         ft = corridor_clearance(tall_pts, 0.0, self.half_w, self.half_l)
         fa = corridor_clearance(all_pts, 0.0, self.half_w, self.half_l)
         cls = self._classify(all_pts, ft, fa)
-        return Scene(tall_pts, all_pts, ft, fa, cls)
+        return Scene(tall_pts, all_pts, ft, fa, cls, vision_pts)
 
     def _blue_scene(self, lidar_pts, vision_pts, now) -> Scene:
         """파란 물체만 돌아가는 모드.
@@ -187,7 +188,7 @@ class Perception:
         pts = np.vstack([guard, vision_pts, mem])
         ft = corridor_clearance(pts, 0.0, self.half_w, self.half_l)
         cls = CLEAR if ft >= self.cfg.safety.slow_distance_mm else TALL
-        return Scene(pts, pts, ft, ft, cls)
+        return Scene(pts, pts, ft, ft, cls, vision_pts)
 
     def _outside_body(self, pts):
         """기억 속 점 중 차체 아래에 깔린 것(이미 넘고 있는 턱)은 제외."""

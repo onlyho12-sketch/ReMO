@@ -27,6 +27,7 @@ import numpy as np
 
 from .opencr_link import MODE_NORMAL, MODE_STOP
 from .planner import ESCAPE, Command, Planner, wrap
+from .gate import GateNav
 
 IDLE, AUTO, MANUAL, RETURN, ESTOP = "IDLE", "AUTO", "MANUAL", "RETURN", "ESTOP"
 MODE_LABEL = {IDLE: "대기", AUTO: "자율주행", MANUAL: "수동 조종", RETURN: "출발점 복귀", ESTOP: "비상 정지"}
@@ -144,6 +145,9 @@ class Mission:
 
         self.mode = IDLE
         self.planner = Planner(cfg)
+        # gate.enabled: AUTO 를 '색 + 라이다 AND 게이트 → 왼쪽 60 / 오른쪽 120' 규칙으로 (planner 대신)
+        self.gate_on = bool(getattr(getattr(cfg, "gate", None), "enabled", False))
+        self.gate = None
         self.home = None
         self.pose = (0.0, 0.0, 0.0)
         self.trail = deque(maxlen=4000)
@@ -196,6 +200,7 @@ class Mission:
             self.escape_since = None
             if mode in (AUTO, RETURN):
                 self.planner = Planner(self.cfg)
+            self.gate = GateNav(self.cfg) if (mode == AUTO and self.gate_on) else None
         if msg:
             self.log(level, msg)
 
@@ -446,6 +451,17 @@ class Mission:
         elif mode == AUTO and self.auto_max and d_home > self.auto_max:
             self._set_mode(IDLE, f"자율주행 최대 거리 {self.auto_max / 1000:.1f}m 도달 → 정지")
             return Command(0, 0, MODE_STOP, IDLE, note="최대 거리 도달")
+
+        if mode == AUTO and self.gate is not None:
+            g = self.gate
+            cmd = g.step(lidar_pts if lidar_pts is not None else np.zeros((0, 2)), scene.color_pts, st.yaw_rad, now)
+            for lv, msg in g.events:
+                self.log(lv, msg)
+            g.events.clear()
+            if cmd.state == "GATE_FAIL":
+                self._set_mode(IDLE, "게이트 회피 멈춤 → 대기 (로그 확인)", "warn")
+            cmd.v *= self.speed_factor          # 직진 속도만 단계 적용 (회전은 그대로: 느리면 스키드 회전이 안 됨)
+            return cmd
 
         cmd = self._scale(self.planner.step(scene, st, now))   # 끼임 감지보다 먼저 (실제 명령 속도로 판단)
         if mode == RETURN and cmd.v > 0:

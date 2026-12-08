@@ -110,3 +110,16 @@ def test_blue_mode_only_blue(monkeypatch):
     hits = band_hits(img, cfg, cv2)
     assert sum(d is not None for d in hits) >= 4
     assert all(d is None for d in hits[:6])                           # 회색 상자 쪽은 여전히 없음
+
+
+def test_orange_and_blue_mode():
+    from types import SimpleNamespace
+    from remo_nav.vision import band_hits, detect_colors
+    cfg = SimpleNamespace(**{**vars(CFG), "detect": "blue,orange"})
+    assert detect_colors(cfg) == ["blue", "orange"]
+    img = floor(2)
+    cv2.rectangle(img, (20, 40), (110, 150), (20, 120, 240), -1)       # 주황 상자 (BGR)
+    hits = band_hits(img, cfg, cv2)
+    assert sum(d is not None for d in hits[:5]) >= 3
+    cfg_b = SimpleNamespace(**{**vars(CFG), "detect": "blue"})
+    assert sum(d is not None for d in band_hits(img, cfg_b, cv2)) == 0  # 파랑만이면 주황 무시

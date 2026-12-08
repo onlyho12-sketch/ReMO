@@ -263,8 +263,10 @@ class WebServer:
         big = cv2.resize(mask, (w, h), interpolation=cv2.INTER_NEAREST).astype(bool)
         out = frame.copy()
         out[big] = (out[big] * 0.45 + np.array([30, 30, 230]) * 0.55).astype(np.uint8)   # 장애물로 본 곳 = 빨강
-        if str(getattr(self.cfg.camera, "detect", "floor")).lower() == "blue":
-            cv2.putText(out, "BLUE ONLY", (8, 22), cv2.FONT_HERSHEY_SIMPLEX, 0.6, (255, 120, 0), 2)
+        from .vision import detect_colors
+        colors = detect_colors(self.cfg.camera)
+        if colors:
+            cv2.putText(out, " + ".join(colors).upper() + " ONLY", (8, 22), cv2.FONT_HERSHEY_SIMPLEX, 0.6, (255, 120, 0), 2)
         else:
             y0 = int(h * (1 - 12 / 120))
             cv2.rectangle(out, (w // 3, y0), (2 * w // 3, h - 1), (0, 220, 255), 2)   # 바닥 색 기준 자리

@@ -64,11 +64,15 @@ tof:
 
 camera:
   enabled: true
-  detect: floor            # floor = 바닥과 색이 다른 것 전부 장애물 / blue = 파란 물체만 장애물 (그것만 돌아감)
+  detect: floor            # floor = 바닥과 색이 다른 것 전부 / blue, orange, blue,orange = 그 색 물체만 장애물
   blue_h_min: 95           # blue 모드 색 범위 (OpenCV HSV, H 0~180). 파랑 ≈ 100~125. 하늘색까지면 85, 남색까지면 135
   blue_h_max: 130
   blue_s_min: 90           # 채도 이보다 낮으면(회색·흰색·반사) 제외. 파란 물체를 놓치면 60 으로
   blue_v_min: 40           # 밝기 이보다 어두우면 제외
+  orange_h_min: 5          # 주황 색 범위 (빨강 쪽까지면 0, 노랑 쪽까지면 25)
+  orange_h_max: 22
+  orange_s_min: 120
+  orange_v_min: 80
   blue_lidar_guard_mm: 250 # blue 모드에서 라이다는 차체 이 거리 안에 들어온 것만 봄 (벽·사람에 박기 직전 안전망). 0 = 라이다 안 씀
   device: 0                # /dev/video0
   width: 320
@@ -93,6 +97,23 @@ camera:
   confirm_window: 4
   min_range_mm: 150
   max_range_mm: 1500
+
+
+gate:                      # 색 + 라이다 AND 게이트 회피 (enabled 면 자율주행이 planner 대신 이 규칙으로 감)
+  enabled: false
+  trigger_mm: 250          # 색 물체가 정면에 보이고 AND 라이다 정면이 이 거리(범퍼 기준) 이하 → 회피 시작
+  turn_steps_deg: [60, -60, 180]   # 처음 방향 기준 후보: 왼쪽 60 → (오른쪽 120 돌아) 오른쪽 60 → (120 더) 뒤
+  check_mm: 400            # 돈 뒤 이 거리 안에 색 장애물(AND 라이다)이 있으면 '막힘'
+  color_mm: 800            # 웹캠 색 물체를 '정면'으로 인정하는 거리
+  color_side_mm: 80        # 차체 통로 폭 + 이만큼 옆까지
+  lidar_stop_mm: 120       # 색과 상관없이 라이다 정면이 이 이하면 직진만 멈춤 (색 없는 벽 안전망)
+  turn_w: 0.9              # 회전 속도 rad/s
+  min_turn_w: 0.45         # 목표 근처 최소 회전 속도 (너무 느리면 스키드 회전이 멈춤)
+  turn_tol_deg: 5          # 목표 각도 오차 이내면 회전 끝
+  settle_s: 0.7            # 회전 끝나고 멈춰서 기다린 뒤 판단 (도는 동안은 판단 안 함)
+  cruise_mm_s: 200         # 직진 속도 (속도 단계 적용)
+  heading_gain: 2.0
+  turn_timeout_s: 4.0      # 예상 회전 시간 + 이만큼 넘으면 정지 (yaw 부호 틀림 등)
 
 opencr:
   protocol: ecc5           # ecc5 = 지금 펌웨어(remo_drive_ecc5, lr/st 통신) / legacy = 예전 $CMD/$STA

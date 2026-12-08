@@ -172,23 +172,46 @@ def _clean(mask, cfg, cv2):
     return mask
 
 
-def blue_mask(frame, cfg, cv2):
-    """파란 픽셀 = 1 (색으로만 판단, 바닥 무늬·그림자·반사 무시). 160×120 (영상, 마스크).
+# 색 범위 기본값 (OpenCV HSV: H 0~180, S·V 0~255). config camera 에 <색>_h_min 등으로 덮어쓰기
+COLOR_DEFAULTS = {
+    "blue":   {"h_min": 95, "h_max": 130, "s_min": 90,  "v_min": 40},
+    "orange": {"h_min": 5,  "h_max": 22,  "s_min": 120, "v_min": 80},
+}
 
-    OpenCV HSV: H 0~180 (파랑 ≈ 100~125), S·V 0~255. 채도(S)가 낮은 회색·흰색, 어두운 곳(V)은 제외.
+
+def detect_colors(cfg):
+    """camera.detect → 색 이름 목록. 'floor' 면 [] (색 모드 아님). 예: 'blue,orange' / 'blue+orange'."""
+    d = str(getattr(cfg, "detect", "floor")).lower().replace("+", ",")
+    names = [x.strip() for x in d.split(",") if x.strip() and x.strip() != "floor"]
+    return [n for n in names if n in COLOR_DEFAULTS]
+
+
+def color_mask(frame, cfg, cv2, names=None):
+    """지정한 색 픽셀 = 1 (색으로만 판단: 바닥 무늬·그림자·빛 반사·회색 무시). 160×120 (영상, 마스크).
+
+    채도(S)가 낮은 회색·흰색·반사, 어두운 곳(V)은 제외.
     """
+    names = names if names is not None else detect_colors(cfg)
     small = cv2.resize(frame, (160, 120))
     hsv = cv2.cvtColor(cv2.GaussianBlur(small, (5, 5), 0), cv2.COLOR_BGR2HSV)
     h, s, v = hsv[..., 0], hsv[..., 1], hsv[..., 2]
-    m = (h >= getattr(cfg, "blue_h_min", 95)) & (h <= getattr(cfg, "blue_h_max", 130)) & \
-        (s >= getattr(cfg, "blue_s_min", 90)) & (v >= getattr(cfg, "blue_v_min", 40))
+    m = np.zeros(h.shape, bool)
+    for n in names:
+        d = COLOR_DEFAULTS[n]
+        g = lambda k: getattr(cfg, f"{n}_{k}", d[k])
+        m |= (h >= g("h_min")) & (h <= g("h_max")) & (s >= g("s_min")) & (v >= g("v_min"))
     return small, _clean(m.astype(np.uint8), cfg, cv2)
 
 
+def blue_mask(frame, cfg, cv2):
+    return color_mask(frame, cfg, cv2, ["blue"])
+
+
 def obstacle_mask(frame, cfg, cv2):
-    """camera.detect 에 따라: floor = 바닥과 색이 다른 것 전부 / blue = 파란 물체만."""
-    if str(getattr(cfg, "detect", "floor")).lower() == "blue":
-        return blue_mask(frame, cfg, cv2)
+    """camera.detect 에 따라: floor = 바닥과 색이 다른 것 전부 / blue, orange, blue,orange = 그 색 물체만."""
+    names = detect_colors(cfg)
+    if names:
+        return color_mask(frame, cfg, cv2, names)
     return floor_mask(frame, cfg, cv2)
 
 
