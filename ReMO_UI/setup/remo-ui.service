@@ -1,0 +1,13 @@
+# 파이 켜지면 ReMO_UI 자동 실행 (사용자 서비스). 설치 방법은 README 참고
+[Unit]
+Description=ReMO_UI (phone control server)
+After=network-online.target
+
+[Service]
+WorkingDirectory=%h/ReMO_UI
+ExecStart=/usr/bin/python3 %h/ReMO_UI/server.py
+Restart=always
+RestartSec=2
+
+[Install]
+WantedBy=default.target

@@ -60,18 +60,26 @@ def parse_packet(pkt: bytes):
 
 
 class LD19Reader:
-    """백그라운드 스레드에서 시리얼을 읽고, 한 바퀴(360°)가 모이면 최신 스캔으로 저장한다."""
+    """백그라운드 스레드에서 시리얼을 읽고, 한 바퀴(360°)가 모이면 최신 스캔으로 저장한다.
+
+    포트가 없거나 중간에 빠져도 죽지 않고 1초마다 다시 연결을 시도한다 (센서 끊김 복구).
+    """
+
+    RETRY_S = 1.0       # 연결 실패 시 재시도 간격
+    REOPEN_NO_DATA_S = 3.0  # 연결은 됐는데 이 시간 동안 스캔이 없으면 포트를 다시 연다
 
     def __init__(self, cfg, robot_cfg):
-        import serial  # 하드웨어에서만 필요
-
         self.cfg = cfg
         self.half_len = robot_cfg.length_mm / 2 + cfg.self_filter_mm
         self.half_w = robot_cfg.width_mm / 2 + cfg.self_filter_mm
-        self.ser = serial.Serial(cfg.port, cfg.baud, timeout=0.1)
+        self.ser = None
+        self.connected = False
+        self.error = ""
+        self.reconnects = 0
         self._lock = threading.Lock()
         self._latest = np.zeros((0, 2))
         self._stamp = 0.0
+        self._opened_at = 0.0
         self._running = True
         self._th = threading.Thread(target=self._loop, daemon=True)
         self._th.start()
@@ -81,12 +89,48 @@ class LD19Reader:
         th = math.radians(a + self.cfg.angle_offset_deg)
         return self.cfg.x_mm + dist * math.cos(th), self.cfg.y_mm + dist * math.sin(th)
 
+    def _open(self):
+        import serial  # 하드웨어에서만 필요
+
+        self.ser = serial.Serial(self.cfg.port, self.cfg.baud, timeout=0.1)
+        self.connected = True
+        self.error = ""
+        self._opened_at = time.monotonic()
+
+    def _drop(self, why: str):
+        self.error = why
+        self.connected = False
+        try:
+            if self.ser:
+                self.ser.close()
+        except Exception:
+            pass
+        self.ser = None
+        self.reconnects += 1
+
     def _loop(self):
         buf = bytearray()
         scan = []
         last_start = None
         while self._running:
-            buf += self.ser.read(256)
+            if self.ser is None:
+                try:
+                    self._open()
+                    buf.clear()
+                    scan, last_start = [], None
+                except Exception as e:  # 포트 없음, 권한 없음 등
+                    self.error = str(e)
+                    time.sleep(self.RETRY_S)
+                    continue
+            try:
+                buf += self.ser.read(256)
+            except Exception as e:  # USB가 빠짐
+                self._drop(f"읽기 오류: {e}")
+                continue
+            now = time.monotonic()
+            if now - max(self._stamp, self._opened_at) > self.REOPEN_NO_DATA_S:
+                self._drop("스캔 수신 없음")
+                continue
             while len(buf) >= PKT_LEN:
                 i = buf.find(bytes([HEADER, VER_LEN]))
                 if i < 0:
@@ -115,9 +159,18 @@ class LD19Reader:
         if arr.size:
             inside = (np.abs(arr[:, 0]) < self.half_len) & (np.abs(arr[:, 1]) < self.half_w)
             arr = arr[~inside]
+            # 보는 각도 제한: 라이다 기준 로봇 정면 ±fov/2 만 (양옆 기둥·웹캠 쪽 버림). angle_offset 맞춘 뒤 써야 함
+            fov = float(getattr(self.cfg, "fov_deg", 360) or 360)
+            if fov < 360 and arr.size:
+                a = np.degrees(np.arctan2(arr[:, 1] - self.cfg.y_mm, arr[:, 0] - self.cfg.x_mm))
+                arr = arr[np.abs(a) <= fov / 2]
         with self._lock:
             self._latest = arr
             self._stamp = time.monotonic()
+
+    def age(self) -> float:
+        """마지막 스캔 이후 경과 시간(초). 한 번도 못 받았으면 inf."""
+        return time.monotonic() - self._stamp if self._stamp else math.inf
 
     def points(self) -> np.ndarray:
         """로봇 좌표계(전방 +x, 좌측 +y, mm) 점 배열. 0.5초 넘게 갱신이 없으면 빈 배열."""
@@ -129,4 +182,5 @@ class LD19Reader:
     def close(self):
         self._running = False
         self._th.join(timeout=1)
-        self.ser.close()
+        if self.ser:
+            self.ser.close()

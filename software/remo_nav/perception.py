@@ -49,11 +49,27 @@ def corridor_clearance(pts: np.ndarray, heading: float, half_w: float, front_off
 
 
 class Odometry:
-    """명령 속도 + IMU yaw로 위치를 적분 (단기 메모리용, 수 초 정도만 믿을 만함)."""
+    """IMU yaw + 이동 거리로 위치를 적분.
+
+    이동 거리는 OpenCR가 $STA에 엔코더 누적 거리(odo_mm)를 보내주면 그것을 쓰고,
+    없으면 명령 속도로 추정한다 (끼이거나 미끄러지면 실제보다 앞서 나감).
+    """
 
     def __init__(self):
         self.x = self.y = 0.0
         self.yaw = 0.0
+        self.last_odo = None
+        self.source = "명령 속도"
+
+    def update_encoder(self, odo_mm: float, yaw: float):
+        ds = 0.0 if self.last_odo is None else odo_mm - self.last_odo
+        if abs(ds) > 500:  # OpenCR 재시작 등으로 값이 튐
+            ds = 0.0
+        self.last_odo = odo_mm
+        self.yaw = yaw
+        self.x += ds * math.cos(yaw)
+        self.y += ds * math.sin(yaw)
+        self.source = "엔코더"
 
     def update(self, v_mm_s: float, yaw: float, dt: float):
         self.yaw = yaw
@@ -107,7 +123,10 @@ class Perception:
 
     def update(self, lidar_pts, tof_mm, vision_pts, status, v_cmd, dt, now) -> Scene:
         cfg = self.cfg
-        self.odo.update(v_cmd, status.yaw_rad if status else self.odo.yaw, dt)
+        if status is not None and getattr(status, "odo_mm", None) is not None:
+            self.odo.update_encoder(status.odo_mm, status.yaw_rad)
+        else:
+            self.odo.update(v_cmd, status.yaw_rad if status else self.odo.yaw, dt)
         lidar_pts = np.asarray(lidar_pts, float).reshape(-1, 2)
         vision_pts = np.asarray(vision_pts, float).reshape(-1, 2)
 
@@ -158,6 +177,11 @@ class Perception:
             return CLEAR
         if ft - fa <= c.decision.low_gap_mm:
             return TALL
+        if not getattr(c.tof, "enabled", True):
+            # 센서 두 개(라이다 + 웹캠) 모드: 라이다 스캔면 높이가 곧 '넘을 수 있는 한계'.
+            # 라이다엔 안 보이고 카메라에만 보이는 것 = 스캔면보다 낮음 = 낮은 턱.
+            # ※ 그러려면 lidar.height_mm 를 robot.climb_limit_mm 근처에 달아야 함 (지금 150 이면 80mm 상자도 '낮음')
+            return LOW
         # 가장 가까운 장애물이 ToF 빔 안(정면 중앙)에도 있어야 높이를 확인한 것
         x_hit = fa + self.half_l
         near = all_pts[(all_pts[:, 0] > 0) & (all_pts[:, 0] <= x_hit + 80) & (np.abs(all_pts[:, 1]) <= self.half_w)]

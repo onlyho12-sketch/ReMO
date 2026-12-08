@@ -52,6 +52,9 @@ class Planner:
         self.half_w = cfg.robot.width_mm / 2 + cfg.safety.side_margin_mm
         self.half_l = cfg.robot.length_mm / 2
         self.cands = np.radians(np.arange(-90, 91, 10))
+        # 미션 제어기가 매 프레임 조정하는 값 (센서 끊김·고장 대응)
+        self.climb_allowed = True   # ToF 끊김 등으로 높이를 확인할 수 없으면 False
+        self.speed_limit = None     # mm/s, None이면 제한 없음
 
     # ------------------------------------------------------------------
     def _set(self, state, now):
@@ -67,7 +70,8 @@ class Planner:
 
     def _speed_cap(self, st):
         m = self.cfg.motion
-        return m.fault_speed if st.fault_mask else m.cruise_speed
+        cap = m.fault_speed if st.fault_mask else m.cruise_speed
+        return min(cap, self.speed_limit) if self.speed_limit is not None else cap
 
     # ------------------------------------------------------------------
     def step(self, scene, st, now: float) -> Command:
@@ -93,8 +97,12 @@ class Planner:
         # ---- 낮은 턱 판단 ----
         self.cls_hist.append(scene.front_class)
         confirmed = sum(x == LOW for x in self.cls_hist) >= c.decision.confirm_frames
-        aligned = abs(goal_rel) < math.radians(c.decision.goal_align_deg)
-        can_climb = c.decision.climb_enabled and st.fault_mask == 0
+        can_climb = c.decision.climb_enabled and st.fault_mask == 0 and self.climb_allowed
+        # 라이다 기준 모드: 라이다에 잡히는 것(넘을 수 없는 높이)만 피하고, 웹캠에만 보이는 턱은 넘음.
+        # 턱을 넘을 수 없는 상황(턱 넘기 끔·바퀴 고장·라이다 끊김)이면 예전처럼 보이는 건 다 피함.
+        only_tall = bool(getattr(c.decision, "avoid_only_tall", False)) and can_climb
+        avoid_pts = scene.tall_pts if only_tall else scene.all_pts
+        aligned = only_tall or abs(goal_rel) < math.radians(c.decision.goal_align_deg)
         if scene.front_class == LOW and aligned and can_climb and scene.front_tall_mm >= c.safety.stop_distance_mm:
             if confirmed and scene.front_any_mm <= c.decision.climb_trigger_mm:
                 self._set(CLIMB, now)
@@ -104,10 +112,10 @@ class Planner:
                            goal_rel, f"낮은 턱 {scene.front_any_mm:.0f}mm 앞")
 
         # ---- 우회 (반응형 방향 선택) ----
-        h, clr = self._choose_heading(scene.all_pts, goal_rel)
+        h, clr = self._choose_heading(avoid_pts, goal_rel)
         if h is None:
             if self.state != ESCAPE:
-                self.escape_dir = self._escape_side(scene.all_pts)
+                self.escape_dir = self._escape_side(avoid_pts)
             self._set(ESCAPE, now)
             return Command(0, self.escape_dir * c.motion.max_turn_rate * 0.6, MODE_NORMAL, ESCAPE,
                            note="앞이 모두 막힘 → 제자리 회전")

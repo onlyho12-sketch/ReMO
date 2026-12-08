@@ -8,6 +8,8 @@ OpenCR → Pi (20Hz 권장)
     mode: OpenCR가 실제로 수행 중인 모드 (1 = 턱 넘기 시퀀스 진행 중)
     fault_mask: bit0~3 = FL, FR, RL, RR 바퀴 고장
     us_*: 초음파 거리, 측정 실패는 0
+    끝에 선택 항목 하나를 더 붙일 수 있다: ,<odo_mm> = 엔코더로 잰 누적 이동 거리 (네 바퀴 평균, 후진 −).
+    보내주면 위치 추정(출발점 복귀)이 명령 속도 대신 엔코더를 써서 정확해진다.
 XX = '$'와 '*' 사이 문자들의 XOR (16진수 2자리)
 
 OpenCR 쪽은 cmd_timeout_s(0.5초) 동안 $CMD가 안 오면 스스로 정지해야 한다 (워치독).
@@ -43,6 +45,7 @@ class OpenCRStatus:
     yaw_rad: float = 0.0
     ultrasonic_mm: list = field(default_factory=lambda: [0, 0, 0])
     stamp: float = 0.0
+    odo_mm: float | None = None  # 선택: 엔코더 누적 이동 거리
 
 
 def parse_status(line: str):
@@ -53,7 +56,7 @@ def parse_status(line: str):
     if checksum(body) != cs.strip().upper():
         return None
     p = body.split(",")
-    if len(p) != 9:
+    if len(p) not in (9, 10):
         return None
     try:
         v = [int(x) for x in p[1:]]
@@ -61,24 +64,67 @@ def parse_status(line: str):
         return None
     return OpenCRStatus(
         mode=v[0], fault_mask=v[1], roll_deg=v[2] / 100, pitch_deg=v[3] / 100,
-        yaw_rad=math.radians(v[4] / 100), ultrasonic_mm=v[5:8], stamp=time.monotonic())
+        yaw_rad=math.radians(v[4] / 100), ultrasonic_mm=v[5:8], stamp=time.monotonic(),
+        odo_mm=float(v[8]) if len(v) == 9 else None)
 
 
 class OpenCRLink:
-    def __init__(self, cfg):
-        import serial
+    """OpenCR 시리얼 연결. 포트가 없거나 빠져도 죽지 않고 1초마다 재연결한다."""
 
-        self.ser = serial.Serial(cfg.port, cfg.baud, timeout=0.05)
+    RETRY_S = 1.0
+
+    def __init__(self, cfg):
+        self.cfg = cfg
+        self.ser = None
+        self.connected = False
+        self.error = ""
+        self.reconnects = 0
+        self._ser_lock = threading.Lock()
         self._status = OpenCRStatus()
         self._lock = threading.Lock()
         self._running = True
         self._th = threading.Thread(target=self._loop, daemon=True)
         self._th.start()
 
+    def _open(self):
+        import serial
+
+        ser = serial.Serial(self.cfg.port, self.cfg.baud, timeout=0.05)
+        with self._ser_lock:
+            self.ser = ser
+        self.connected = True
+        self.error = ""
+
+    def _drop(self, why):
+        self.error = why
+        self.connected = False
+        with self._ser_lock:
+            try:
+                if self.ser:
+                    self.ser.close()
+            except Exception:
+                pass
+            self.ser = None
+        self.reconnects += 1
+
     def _loop(self):
         buf = b""
         while self._running:
-            buf += self.ser.read(128)
+            if self.ser is None:
+                try:
+                    self._open()
+                    buf = b""
+                except Exception as e:
+                    self.error = str(e)
+                    time.sleep(self.RETRY_S)
+                    continue
+            try:
+                buf += self.ser.read(128)
+            except Exception as e:
+                self._drop(f"읽기 오류: {e}")
+                continue
+            if len(buf) > 4096:  # 줄바꿈 없는 쓰레기 데이터
+                buf = buf[-256:]
             while b"\n" in buf:
                 line, buf = buf.split(b"\n", 1)
                 st = parse_status(line.decode(errors="ignore"))
@@ -90,11 +136,24 @@ class OpenCRLink:
         with self._lock:
             return self._status
 
+    def age(self) -> float:
+        st = self.status().stamp
+        return time.monotonic() - st if st else math.inf
+
     def alive(self, timeout_s: float = 0.5) -> bool:
-        return time.monotonic() - self.status().stamp < timeout_s
+        return self.age() < timeout_s
 
     def send(self, v_mm_s: float, w_rad_s: float, mode: int):
-        self.ser.write(encode_cmd(v_mm_s, w_rad_s, mode))
+        with self._ser_lock:
+            ser = self.ser
+            if ser is None:
+                return
+            try:
+                ser.write(encode_cmd(v_mm_s, w_rad_s, mode))
+                return
+            except Exception as e:
+                err = e
+        self._drop(f"쓰기 오류: {err}")
 
     def close(self):
         try:
@@ -102,4 +161,5 @@ class OpenCRLink:
         finally:
             self._running = False
             self._th.join(timeout=1)
-            self.ser.close()
+            if self.ser:
+                self.ser.close()

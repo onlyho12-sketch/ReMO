@@ -6,6 +6,6 @@ opencv-python-headless        # Pi에서는 sudo apt install python3-opencv 로 
 adafruit-blinka
 adafruit-circuitpython-vl53l0x
 adafruit-circuitpython-vl53l1x
-# 노트북 시뮬레이션 · 테스트용
+# 노트북 시뮬레이션 · 테스트용 (웹 UI는 추가 설치 없음)
 matplotlib
 pytest
