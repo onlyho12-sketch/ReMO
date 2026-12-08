@@ -5,7 +5,7 @@
   POST /api/cmd       명령 {"cmd": "start" | "stop" | "estop" | "reset" | "return" | "set_home"
                              | "manual" (v, w: -1~1) | "manual_release" | "hb" | "sim_fault" (name, on)
                              | 자세·편심: "pose" (pitch, roll) | "level" (on) | "height" (mm|null) | "torque" (on)
-                               | "reboot_ecc" | "imu_zero" | "ecc" (deg, motor?) | "raw" (line)}
+                               | "reboot_ecc" | "imu_zero" | "imu_cal" | "settings" | "ecc" (deg, motor?) | "raw" (line)}
   GET  /video.mjpg    웹캠 영상 (바닥이 아닌 부분 빨갛게 표시, opencv 필요)
   GET  /app.js, /scene3d.js, /vendor/*, /model/*   화면 파일 (three.js r170, 3D 모델)
 
@@ -27,7 +27,7 @@ import numpy as np
 from .mission import MODE_LABEL, SENSOR_LABEL
 
 WEB_DIR = Path(__file__).resolve().parent / "web"
-OCR_CMDS = ("pose", "level", "height", "torque", "reboot_ecc", "imu_zero", "ecc", "raw")
+OCR_CMDS = ("pose", "level", "height", "torque", "reboot_ecc", "imu_zero", "imu_cal", "settings", "ecc", "raw")
 STATIC_TYPES = {".js": "text/javascript; charset=utf-8", ".json": "application/json; charset=utf-8",
                 ".bin": "application/octet-stream", ".txt": "text/plain; charset=utf-8", ".css": "text/css; charset=utf-8"}
 
@@ -224,6 +224,12 @@ class WebServer:
             line = "r"
         elif name == "imu_zero":
             line = "lz"
+        elif name == "imu_cal":   # ecc6+ : IMU 축·부호 자동 맞추기 (약 13초, 끝나면 OpenCR에 자동 저장)
+            if self.mission.mode in ("AUTO", "RETURN", "MANUAL"):
+                return {"ok": False, "error": "주행 중엔 안 됨 — 정지한 뒤 평지에서"}
+            line = "cal"
+        elif name == "settings":  # ecc6+ : OpenCR에 저장된 홈·IMU 축·0점 보기 (결과는 OpenCR 로그)
+            line = "ee"
         elif name == "ecc":
             m = c.get("motor")
             deg = num("deg", -20, 170)
@@ -251,14 +257,19 @@ class WebServer:
             return None
         import cv2
 
-        from .vision import floor_mask
-        small, mask = floor_mask(frame, self.cfg.camera, cv2)
+        from .vision import obstacle_mask
+        small, mask = obstacle_mask(frame, self.cfg.camera, cv2)
         h, w = frame.shape[:2]
         big = cv2.resize(mask, (w, h), interpolation=cv2.INTER_NEAREST).astype(bool)
         out = frame.copy()
-        out[big] = (out[big] * 0.45 + np.array([30, 30, 230]) * 0.55).astype(np.uint8)
-        y0 = int(h * (1 - 12 / 120))
-        cv2.rectangle(out, (w // 3, y0), (2 * w // 3, h - 1), (0, 220, 255), 2)
+        out[big] = (out[big] * 0.45 + np.array([30, 30, 230]) * 0.55).astype(np.uint8)   # 장애물로 본 곳 = 빨강
+        from .vision import detect_colors
+        colors = detect_colors(self.cfg.camera)
+        if colors:
+            cv2.putText(out, " + ".join(colors).upper() + " ONLY", (8, 22), cv2.FONT_HERSHEY_SIMPLEX, 0.6, (255, 120, 0), 2)
+        else:
+            y0 = int(h * (1 - 12 / 120))
+            cv2.rectangle(out, (w // 3, y0), (2 * w // 3, h - 1), (0, 220, 255), 2)   # 바닥 색 기준 자리
         ok, buf = cv2.imencode(".jpg", out, [cv2.IMWRITE_JPEG_QUALITY, 70])
         return buf.tobytes() if ok else None
 

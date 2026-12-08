@@ -94,3 +94,32 @@ def test_floorvision_uses_pitch_fn(monkeypatch):
     fv.pitch_fn = lambda: 4.5
     fv.points()
     assert seen == [4.5]
+
+
+def test_blue_mode_only_blue(monkeypatch):
+    """blue 모드: 바닥 무늬·회색 상자·빛 반사는 무시, 파란 상자만 장애물."""
+    from types import SimpleNamespace
+    from remo_nav.vision import band_hits, obstacle_mask
+    cfg = SimpleNamespace(**{**vars(CFG), "detect": "blue"})
+    img = floor(1)
+    cv2.rectangle(img, (20, 60), (120, 200), (90, 90, 90), -1)        # 회색 상자 (무시해야 함)
+    cv2.ellipse(img, (240, 200), (40, 15), 0, 0, 360, (250, 250, 250), -1)  # 빛 반사
+    assert obstacle_mask(img, cfg, cv2)[1].sum() == 0
+    assert sum(d is not None for d in band_hits(img, cfg, cv2)) == 0
+    cv2.rectangle(img, (180, 40), (300, 150), (200, 80, 20), -1)       # 파란 상자 (BGR)
+    hits = band_hits(img, cfg, cv2)
+    assert sum(d is not None for d in hits) >= 4
+    assert all(d is None for d in hits[:6])                           # 회색 상자 쪽은 여전히 없음
+
+
+def test_orange_and_blue_mode():
+    from types import SimpleNamespace
+    from remo_nav.vision import band_hits, detect_colors
+    cfg = SimpleNamespace(**{**vars(CFG), "detect": "blue,orange"})
+    assert detect_colors(cfg) == ["blue", "orange"]
+    img = floor(2)
+    cv2.rectangle(img, (20, 40), (110, 150), (20, 120, 240), -1)       # 주황 상자 (BGR)
+    hits = band_hits(img, cfg, cv2)
+    assert sum(d is not None for d in hits[:5]) >= 3
+    cfg_b = SimpleNamespace(**{**vars(CFG), "detect": "blue"})
+    assert sum(d is not None for d in band_hits(img, cfg_b, cv2)) == 0  # 파랑만이면 주황 무시

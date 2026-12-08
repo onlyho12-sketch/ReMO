@@ -22,6 +22,8 @@ const SIMPLE = {
   torque_off: () => confirm("편심 토크를 끄면 차체가 내려앉을 수 있어요. 끌까요?") && post({ cmd: "torque", on: false }),
   reboot_ecc: () => confirm("편심모터 4개를 재부팅할까요? (과부하 등 에러 풀기)") && post({ cmd: "reboot_ecc" }),
   imu_zero: () => confirm("평평한 바닥에 있을 때만 누르세요. 지금 자세를 IMU 0점으로 잡을까요?") && post({ cmd: "imu_zero" }),
+  imu_cal: () => confirm("IMU 축·부호 맞추기(cal)\n평평한 바닥에서, 바퀴가 땅에 닿고 멈춘 상태여야 해요.\n약 13초 동안 편심이 앞·왼쪽으로 조금 움직이고, 그동안 OpenCR 연결이 잠깐 끊겼다 붙어요.\n로봇을 건드리지 말고 진행할까요?") && post({ cmd: "imu_cal" }),
+  settings: () => post({ cmd: "settings" }),
 };
 document.querySelectorAll("[data-cmd]").forEach((b) => b.addEventListener("click", () => SIMPLE[b.dataset.cmd] && SIMPLE[b.dataset.cmd]()));
 const estop = () => post({ cmd: S && S.estop ? "reset" : "estop" });

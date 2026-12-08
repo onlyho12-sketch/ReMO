@@ -256,7 +256,12 @@
             <input class="inp" id="eDeg" type="number" inputmode="decimal" min="-20" max="170" step="5" value="0">
             <button class="btn primary" id="eSend" style="flex:none">편심 보내기</button>
           </div>
-          <button class="btn" data-ocr="imu_zero" style="width:100%;margin-top:8px">IMU 0점 잡기 (평평한 바닥에서)</button>
+          <div class="btns three" style="margin-top:8px">
+            <button class="btn" data-ocr="imu_zero" title="평평한 바닥에서 지금 자세를 0점으로 (lz)">IMU 0점</button>
+            <button class="btn" data-ocr="imu_cal" title="IMU 축·부호 자동 맞추기, 약 13초 (cal)">IMU 축 맞추기</button>
+            <button class="btn" data-ocr="settings" title="OpenCR에 저장된 홈·IMU 축·0점 보기 (ee)">저장값 보기</button>
+          </div>
+          <div class="hint" style="margin-top:4px">처음 한 번: 평지에서 IMU 0점 → IMU 축 맞추기. 결과는 OpenCR에 자동 저장 (아래 로그에 표시)</div>
         </div>
         <div class="sub">
           <form class="inline" id="rawForm" autocomplete="off">

@@ -257,7 +257,12 @@
         <button class="btn primary" id="eSend" style="flex:none">보내기</button>
       </div>
       <div class="hint">홈 기준 각도 (−20 ~ 170°). 처음엔 작은 각도부터 · 보내면 수평 유지 꺼짐<br>
-        <button class="btn" data-cmd="imu_zero" style="margin-top:8px;width:100%">IMU 0점 잡기 (평평한 바닥에서)</button></div>
+        <div class="btns three" style="margin-top:8px">
+          <button class="btn" data-cmd="imu_zero" title="평평한 바닥에서 지금 자세를 0점으로 (lz)">IMU 0점</button>
+          <button class="btn" data-cmd="imu_cal" title="IMU 축·부호 자동 맞추기, 약 13초 (cal)">IMU 축 맞추기</button>
+          <button class="btn" data-cmd="settings" title="OpenCR에 저장된 홈·IMU 축·0점 보기 (ee)">저장값 보기</button>
+        </div>
+        처음 한 번: 평지에서 IMU 0점 → IMU 축 맞추기 (OpenCR에 자동 저장)</div>
     </div>
 
     <div class="card o-dev">

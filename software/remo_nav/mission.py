@@ -27,6 +27,8 @@ import numpy as np
 
 from .opencr_link import MODE_NORMAL, MODE_STOP
 from .planner import ESCAPE, Command, Planner, wrap
+from .gate import GateNav
+from .retrace import Retrace
 
 IDLE, AUTO, MANUAL, RETURN, ESTOP = "IDLE", "AUTO", "MANUAL", "RETURN", "ESTOP"
 MODE_LABEL = {IDLE: "대기", AUTO: "자율주행", MANUAL: "수동 조종", RETURN: "출발점 복귀", ESTOP: "비상 정지"}
@@ -144,6 +146,16 @@ class Mission:
 
         self.mode = IDLE
         self.planner = Planner(cfg)
+        # gate.enabled: AUTO 를 '색 + 라이다 AND 게이트 → 왼쪽 60 / 오른쪽 120' 규칙으로 (planner 대신)
+        self.gate_on = bool(getattr(getattr(cfg, "gate", None), "enabled", False))
+        self.gate = None
+        # 복귀 = 왔던 경로 되짚기 (retrace.enabled). 자율주행 중 지나간 점을 기록해 뒀다가 180° 돌아서 거꾸로 따라감
+        rt = getattr(cfg, "retrace", None)
+        self.retrace_on = bool(getattr(rt, "enabled", False))
+        self.retrace_level = bool(getattr(rt, "level_on", True))   # 복귀 시작할 때 수평 유지 켜기 (lv on)
+        self.path = []          # 자율주행 때 지나간 점 (world, mm)
+        self.retrace = None
+        self.ocr_out = []       # OpenCR 에 보낼 줄 (메인 루프가 backend.opencr_text 로 보냄)
         self.home = None
         self.pose = (0.0, 0.0, 0.0)
         self.trail = deque(maxlen=4000)
@@ -196,6 +208,13 @@ class Mission:
             self.escape_since = None
             if mode in (AUTO, RETURN):
                 self.planner = Planner(self.cfg)
+            self.gate = GateNav(self.cfg) if (mode == AUTO and self.gate_on) else None
+            self.retrace = None
+            if mode == RETURN and self.retrace_on and len(self.path) >= 2 and self.home is not None:
+                self.retrace = Retrace(self.cfg, self.path, self.home)
+                if self.retrace_level:
+                    self.ocr_out.append("lv on")
+                    self.log("info", "복귀: 수평 유지 ON")
         if msg:
             self.log(level, msg)
 
@@ -236,6 +255,7 @@ class Mission:
                 return
             if self.home is None:
                 self.home = (x, y)
+                self.path = [(x, y)]
                 self.log("info", "현재 위치를 출발점으로 저장")
             self._set_mode(AUTO, "자율주행 시작")
             self.planner.goal_yaw = st.yaw_rad
@@ -247,6 +267,7 @@ class Mission:
             self._set_mode(RETURN, f"출발점 복귀 시작 (남은 거리 {self.dist_home():.0f}mm)")
         elif name == "set_home":
             self.home = (x, y)
+            self.path = [(x, y)]
             self.trail.clear()
             self.log("info", "현재 위치를 출발점으로 지정")
         elif name == "manual":
@@ -393,6 +414,8 @@ class Mission:
         x, y, _ = pose
         if not self.trail or math.hypot(x - self.trail[-1][0], y - self.trail[-1][1]) > 50:
             self.trail.append((x, y))
+        if self.mode == AUTO and (not self.path or math.hypot(x - self.path[-1][0], y - self.path[-1][1]) > 50):
+            self.path.append((x, y))       # 복귀 때 되짚을 경로
 
         self._watch_wheels(st)
         self._watch_sensors(health)
@@ -439,13 +462,35 @@ class Mission:
         d_home = self.dist_home()
         if mode == RETURN:
             if d_home < self.arrive_mm:
+                self.path = [self.home]        # 다음 배달은 여기서부터 새로 기록
                 self._set_mode(IDLE, f"출발점 도착 (오차 추정 {d_home:.0f}mm)")
                 return Command(0, 0, MODE_STOP, IDLE, note="출발점 도착")
+            if self.retrace is not None:
+                r = self.retrace
+                cmd = r.step(self.pose, lidar_pts, now)
+                for lv, msg in r.events:
+                    self.log(lv, msg)
+                r.events.clear()
+                if cmd.state == "RET_FAIL":
+                    self._set_mode(IDLE, "복귀 멈춤 → 대기 (로그 확인)", "warn")
+                cmd.v *= self.speed_factor          # 직진 속도만 단계 적용
+                return cmd
             x, y, _ = self.pose
             self.planner.goal_yaw = math.atan2(self.home[1] - y, self.home[0] - x)
         elif mode == AUTO and self.auto_max and d_home > self.auto_max:
             self._set_mode(IDLE, f"자율주행 최대 거리 {self.auto_max / 1000:.1f}m 도달 → 정지")
             return Command(0, 0, MODE_STOP, IDLE, note="최대 거리 도달")
+
+        if mode == AUTO and self.gate is not None:
+            g = self.gate
+            cmd = g.step(lidar_pts if lidar_pts is not None else np.zeros((0, 2)), scene.color_pts, st.yaw_rad, now)
+            for lv, msg in g.events:
+                self.log(lv, msg)
+            g.events.clear()
+            if cmd.state == "GATE_FAIL":
+                self._set_mode(IDLE, "게이트 회피 멈춤 → 대기 (로그 확인)", "warn")
+            cmd.v *= self.speed_factor          # 직진 속도만 단계 적용 (회전은 그대로: 느리면 스키드 회전이 안 됨)
+            return cmd
 
         cmd = self._scale(self.planner.step(scene, st, now))   # 끼임 감지보다 먼저 (실제 명령 속도로 판단)
         if mode == RETURN and cmd.v > 0:

@@ -120,8 +120,8 @@ class RealBackend:
         frame = self.camera_frame()
         if frame is None:
             return None
-        from .vision import floor_mask
-        return floor_mask(frame, self.cfg.camera, self.cam.cv2)
+        from .vision import obstacle_mask
+        return obstacle_mask(frame, self.cfg.camera, self.cam.cv2)
 
     def camera_frame(self):
         return self.cam.frame() if self.cam else None
@@ -213,6 +213,10 @@ def run(cfg, backend, max_time=None, verbose=True, log_path=None, view=None, vie
             health = backend.health() if hasattr(backend, "health") else {}
             odo = perception.odo
             cmd = mission.step(scene, st, health, backend.alive(), (odo.x, odo.y, odo.yaw), lidar, t, stationary)
+            while mission.ocr_out:                       # 미션이 OpenCR 에 보낼 줄 (복귀 때 lv on 등)
+                line = mission.ocr_out.pop(0)
+                if hasattr(backend, "opencr_text") and not getattr(backend, "stationary", False):
+                    backend.opencr_text(line)
             backend.send(cmd.v, cmd.w, cmd.mode)
             last_v = cmd.v if cmd.mode != MODE_STOP else 0.0
             if writer:

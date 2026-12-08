@@ -175,7 +175,7 @@ class UIServer:
         drive  {v, w, scale}  v,w: -1~1 (조이스틱), scale: 0.1~1 (최대 속도 비율)
         stop | estop | reset
         pose   {pitch, roll}     height {mm | null(auto)}     level {on}
-        torque {on}  imu_zero  reboot_ecc  ecc {deg, motor?(1~4)}
+        torque {on}  imu_zero  imu_cal  settings  reboot_ecc  ecc {deg, motor?(1~4)}
         raw    {line}            OpenCR 명령 그대로 (개발자용)
         """
         L = self.link
@@ -225,6 +225,12 @@ class UIServer:
             ok = L.torque(bool(c.get("on")))
         elif name == "imu_zero":
             ok = L.imu_zero()
+        elif name == "imu_cal":
+            if abs(self.drive_cmd.get("v", 0)) > 0.01 or abs(self.drive_cmd.get("w", 0)) > 0.01:
+                return {"ok": False, "error": "주행 중엔 안 됨 — 정지한 뒤 평지에서"}
+            ok = L.imu_cal()
+        elif name == "settings":
+            ok = L.show_settings()
         elif name == "reboot_ecc":
             ok = L.reboot_ecc()
         elif name == "ecc":

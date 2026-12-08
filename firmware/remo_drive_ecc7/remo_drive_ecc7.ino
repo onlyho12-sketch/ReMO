@@ -8,6 +8,14 @@
 //     lr 왼 오 (조용한 좌우 PWM) / hb (하트비트) / st (상태 한 줄) / id / host off
 //     + 워치독 0.5초 + 시리얼 읽기 안 막히게 (readStringUntil 제거)
 //     ※ 아래 [파이 통신] 주석 참고. 편심·자세·IMU 코드는 손 안 댐
+//  (2026-12-08) ecc7: 자율주행(파이 연결) 중 수평 유지가 안 되던 문제 수정. 명령·st 형식은 그대로
+//     ① ecc6 의 '설정 자동 저장'(z / cal / lz -> OpenCR 내부 메모리)이 파이 버전에서 빠져 있었음
+//        -> 켤 때마다 IMU 축·부호·0점이 코드 기본값으로 돌아감. 실제와 다르면 수평 유지가
+//           거꾸로(양의 되먹임) 돌아서 가만히 있어도 혼자 고꾸라짐
+//        -> 다시 넣음. ecc6 와 저장 형식이 같아서 예전에 저장한 값이 남아 있으면 그대로 불러옴 (ee / ee clear)
+//     ② 파이가 방향 보정으로 좌우 PWM 을 1만 달라도 '회전 중'으로 보고 수평 유지를 계속 멈췄음
+//        -> 좌우 차이 LV_TURN_TH 이하 + 램프 남은 양 LV_RAMP_TH 이하면 계속 보정
+//     ③ st 한 번에 편심 버스를 8번 읽어서 ~45ms 씩 멈췄음 -> 배경 감시가 읽어둔 값으로 답함 (버스 안 씀)
 // -------------------------------------------------------------
 //  모터 번호 (구동·편심 공통): 1 = FL(왼쪽 앞)  2 = FR(오른쪽 앞)
 //                              3 = RL(왼쪽 뒤)  4 = RR(오른쪽 뒤)
@@ -57,9 +65,12 @@
 //    cal      -> IMU 축·부호 자동 맞추기 (평지 + 바퀴 땅에 닿은 상태 + 정지, 약 13초)
 //                편심으로 앞을 5도 숙여보고 / 왼쪽을 5도 내려보고 IMU가 어느 쪽으로 반응하는지 봄
 //    lv on    -> IMU 수평 유지 켜기     lv off -> 끄기
+//    ee       -> OpenCR 에 저장된 설정(z / cal / lz) 보기    ee clear -> 저장 지우기 (다음 부팅부터 코드 기본값)
+//                ※ z / cal / lz 는 치는 순간 자동 저장되고, 켤 때 자동으로 불러옴 (붙여넣기 필요 없음)
 //  ※ e / t 명령을 주면 수평 유지는 자동으로 꺼짐
-//  ※ 경사 수평 주행 순서: (평지에서) lz -> cal (처음 한 번, 결과 줄은 코드에 붙여넣기) -> lv on -> f
-//  ※ 가감속·회전 중엔 IMU가 가속도를 기울기로 착각해서, 그동안만 수평 보정을 잠깐 멈춤
+//  ※ 경사 수평 주행 순서: (평지에서) lz -> cal (처음 한 번만, 자동 저장) -> lv on -> f
+//  ※ 크게 가감속·회전할 땐 IMU가 가속도를 기울기로 착각해서, 그동안만 수평 보정을 잠깐 멈춤
+//    (파이의 작은 방향 보정 정도는 멈추지 않음: LV_TURN_TH / LV_RAMP_TH)
 //  ※ 처음엔 바퀴 띄우고, 편심은 e 15 같은 작은 각도부터!
 //
 //  [파이 통신]  라즈베리파이 ReMO_UI(remo_link.py)가 쓰는 명령. 응답은 머리말 붙은 한 줄
@@ -67,7 +78,8 @@
 //    hb         -> 하트비트. lr / hb 를 한 번 받으면 '호스트 모드' -> 워치독 켜짐:
 //                  0.5초 동안 아무 줄도 안 오면 구동 정지 (와이파이/파이 죽어도 계속 안 달림)
 //    st         -> ST,ms,curL,curR,tgtL,tgtR,pitch,roll,cmdPitch,cmdRoll,lv,FL,FR,RL,RR,safe,online,err,host,yaw
-//                  (편심 각도 deg, 못 읽으면 nan / safe·online·err = 비트마스크 FL=1 FR=2 RL=4 RR=8)
+//                  (편심 각도 deg = 배경 감시가 0.4초마다 읽어둔 값, 모르면 nan / safe·online·err = 비트마스크 FL=1 FR=2 RL=4 RR=8)
+//                  ※ 수평 유지가 도는지 보려면: pitch 가 0에서 벗어났을 때 cmdPitch 가 따라 움직이면 정상
 //    id         -> ID,ReMO,ecc5+pi   (파이가 연결 확인용)
 //    host off   -> 워치독 끄기 (시리얼 모니터로 다시 손으로 쓸 때)
 //   ※ 시리얼 모니터로 손으로 쓸 때는 예전과 똑같음 (hb 를 안 보내니 워치독도 안 걸림)
@@ -101,6 +113,7 @@
 
 #include <Dynamixel2Arduino.h>
 #include <IMU.h>          // OpenCR 내장 IMU (보드 패키지에 포함)
+#include <EEPROM.h>       // z / cal / lz 결과 저장 (OpenCR 내부 플래시)
 
 // ---------------- 구동모터 (기존 그대로) ----------------
 const char* NAME[4]       = {"FL", "FR", "RL", "RR"};
@@ -124,7 +137,7 @@ float curL    = 0, curR    = 0;       // 지금 PWM (램프 중). float = 좌우
 unsigned long lastRamp = 0;
 
 // ---------------- 라즈베리파이 통신 ----------------
-const char*         FW_VERSION = "ecc5+pi2";   // pi2: st 끝에 yaw 추가
+const char*         FW_VERSION = "ecc7+pi2";   // pi2: st 끝에 yaw 추가 (st 형식은 pi2 그대로)
 const unsigned long WD_MS      = 500;   // 호스트 모드에서 이만큼 조용하면 구동 정지
 bool                hostMode   = false;
 unsigned long       lastHostMs = 0;
@@ -156,6 +169,8 @@ bool eccOnline[4] = {false, false, false, false};
 bool eccSafe[4]   = {false, false, false, false};   // 위치 확인 + 창 안 + 토크 ON 일 때만 true. false면 목표 안 보냄
 bool eccTrusted[4] = {false, false, false, false};  // 모터가 센 회전수(멀티턴)를 믿을 수 있음 = 배선 꼬임 상태와 일치
                                                     // 부팅 때 창 안에서 시작했으면 true. 전원 재투입·통신 끊김이면 false
+float   eccPosCache[4] = {NAN, NAN, NAN, NAN};      // 배경 감시가 읽어둔 편심 각도(deg). st 는 이걸 씀 (버스 안 막음)
+uint8_t eccErrCache[4] = {0, 0, 0, 0};              // 마지막으로 본 하드웨어 에러
 const uint32_t ECC_UNWIND_VEL = 20;       // u go 로 풀 때 속도 (≈4.6rpm, 평소의 절반 이하)
 const unsigned long MON_MS = 100;         // 배경 감시: 이 간격마다 편심 1개씩 확인
 unsigned long lastMon = 0;
@@ -202,6 +217,125 @@ const unsigned long LV_SETTLE_MS = 400;   // 가감속·회전 끝나고 이만�
 unsigned long lastLv = 0;
 unsigned long lvHoldUntil  = 0;
 unsigned long lvLastSatMsg = 0;
+//  '보정 잠깐 멈춤' 기준. 예전엔 좌우가 1만 달라도 멈춰서, 파이가 방향 보정(초당 10번)을 하는 동안 수평 유지가 아예 안 돌았음
+const int     LV_TURN_TH   = 50;     // 좌우 PWM 차이가 이보다 크면 '진짜 회전'(피벗·제자리·큰 곡선) -> 멈춤
+const float   LV_RAMP_TH   = 15.0;   // 램프로 아직 따라가는 양이 이보다 크면 '가감속 중' -> 멈춤
+bool          lvBusy        = false;
+unsigned long lvBusySince   = 0;
+unsigned long lvLastHoldMsg = 0;
+
+// ---------------- 설정 저장 (OpenCR 내부 플래시, ecc6 와 같은 형식) ----------------
+//  z / cal / lz 를 치면 자동 저장 -> 켤 때 자동으로 불러옴. 저장값이 코드 기본값보다 우선
+//  항목마다 따로 저장됨 (cal만 했으면 cal만)
+//  ee clear 로 지우면 다음 부팅부터 다시 코드 기본값
+struct Settings {
+  uint32_t magic;                              // 우리 코드가 쓴 데이터인지 표시
+  uint8_t  hasHome, hasAxes, hasZero, reserved;
+  int32_t  home[4];                            // z  : 편심 홈 (0~4095)
+  int8_t   pitchAxis, pitchSign, rollAxis, rollSign;   // cal: IMU 축·부호
+  float    imuOff[2];                          // lz : IMU 0점 (raw rpy0, rpy1)
+  uint32_t check;                              // 깨진 데이터 거르는 체크값 (맨 끝)
+};
+const uint32_t SETTINGS_MAGIC = 0x52654D31;    // "ReM1"
+const int      SETTINGS_ADDR  = 0;
+Settings saved;                                // 지금 저장된 내용의 RAM 복사본
+
+uint32_t settingsCheck(const Settings &s) {    // FNV-1a 해시 (check 칸 빼고)
+  const uint8_t *p = (const uint8_t *)&s;
+  uint32_t h = 2166136261u;
+  for (unsigned k = 0; k < sizeof(Settings) - sizeof(uint32_t); k++) { h ^= p[k]; h *= 16777619u; }
+  return h;
+}
+
+// saved 를 플래시에 쓰고, 다시 읽어서 똑같은지 확인
+bool settingsWrite() {
+  saved.magic = SETTINGS_MAGIC;
+  saved.check = settingsCheck(saved);
+  EEPROM.put(SETTINGS_ADDR, saved);            // 바뀐 바이트만 씀 (플래시 수명 아낌)
+  Settings back;
+  EEPROM.get(SETTINGS_ADDR, back);
+  bool ok = memcmp(&back, &saved, sizeof(Settings)) == 0;
+  Serial.println(ok ? "  -> OpenCR에 자동 저장됨 (다음 부팅에도 유지)"
+                    : "  -> 저장 실패! 아래 백업 줄을 코드에 붙여넣어");
+  return ok;
+}
+
+// 부팅 때 한 번: 저장된 값이 멀쩡하면 불러와서 적용
+void settingsLoad() {
+  Settings s;
+  EEPROM.get(SETTINGS_ADDR, s);
+  if (s.magic != SETTINGS_MAGIC || s.check != settingsCheck(s)) {
+    memset(&saved, 0, sizeof(Settings));
+    Serial.println("저장된 설정 없음 -> 코드 기본값 사용 (평지에서 lz -> cal 한 번 하면 자동 저장됨)");
+    return;
+  }
+  saved = s;
+  Serial.print("저장된 설정 불러옴:");
+  if (s.hasHome) {
+    for (int i = 0; i < 4; i++) eccHome[i] = s.home[i];
+    Serial.print(" [홈 z]");
+  }
+  bool axesOk = (s.pitchAxis == 0 || s.pitchAxis == 1) && (s.rollAxis == 0 || s.rollAxis == 1) &&
+                s.pitchAxis != s.rollAxis && (s.pitchSign == 1 || s.pitchSign == -1) &&
+                (s.rollSign == 1 || s.rollSign == -1);
+  if (s.hasAxes && axesOk) {
+    imuPitchAxis = s.pitchAxis;  imuPitchSign = s.pitchSign;
+    imuRollAxis  = s.rollAxis;   imuRollSign  = s.rollSign;
+    Serial.print(" [IMU 축·부호 cal]");
+  }
+  if (s.hasZero) {
+    imuOff[0] = s.imuOff[0];  imuOff[1] = s.imuOff[1];
+    imuZeroed = true;
+    Serial.print(" [IMU 0점 lz]");
+  }
+  Serial.println("   (ee 로 확인 / ee clear 로 지우기)");
+  if (!s.hasAxes) Serial.println("  ※ cal 저장 없음 -> IMU 부호는 코드 기본값. 수평 유지 켜면 혼자 기울어지면 평지에서 cal");
+}
+
+void saveHome() {
+  for (int i = 0; i < 4; i++) saved.home[i] = ((eccHome[i] % 4096) + 4096) % 4096;   // 0~4095로 정리
+  saved.hasHome = 1;
+  settingsWrite();
+}
+void saveAxes() {
+  saved.pitchAxis = imuPitchAxis;  saved.pitchSign = imuPitchSign;
+  saved.rollAxis  = imuRollAxis;   saved.rollSign  = imuRollSign;
+  saved.hasAxes = 1;
+  settingsWrite();
+}
+void saveZero() {
+  saved.imuOff[0] = imuOff[0];  saved.imuOff[1] = imuOff[1];
+  saved.hasZero = 1;
+  settingsWrite();
+}
+
+// ee : 저장된 내용 보기
+void settingsShow() {
+  Settings s;
+  EEPROM.get(SETTINGS_ADDR, s);
+  if (s.magic != SETTINGS_MAGIC || s.check != settingsCheck(s)) {
+    Serial.println("저장된 설정 없음 (전부 코드 기본값 사용 중)");
+    return;
+  }
+  Serial.print("홈(z)       : ");
+  if (s.hasHome) { for (int i = 0; i < 4; i++) { Serial.print(NAME[i]); Serial.print(" "); Serial.print((int)s.home[i]); Serial.print("  "); } Serial.println(); }
+  else Serial.println("저장 안 됨 (코드 기본값)");
+  Serial.print("IMU 축(cal) : ");
+  if (s.hasAxes) {
+    Serial.print("pitch = rpy"); Serial.print((int)s.pitchAxis); Serial.print(s.pitchSign > 0 ? " x(+1)" : " x(-1)");
+    Serial.print(" / roll = rpy"); Serial.print((int)s.rollAxis); Serial.println(s.rollSign > 0 ? " x(+1)" : " x(-1)");
+  } else Serial.println("저장 안 됨 (코드 기본값)");
+  Serial.print("IMU 0점(lz) : ");
+  if (s.hasZero) { Serial.print("rpy0 "); Serial.print(s.imuOff[0], 2); Serial.print(" / rpy1 "); Serial.println(s.imuOff[1], 2); }
+  else Serial.println("저장 안 됨 (lz 필요)");
+}
+
+// ee clear : 저장 지우기 (지금 돌아가는 값은 그대로, 다음 부팅부터 코드 기본값)
+void settingsClear() {
+  memset(&saved, 0, sizeof(Settings));
+  EEPROM.put(SETTINGS_ADDR, saved);            // magic = 0 -> 다음 부팅 때 '저장 없음'
+  Serial.println("저장된 설정 지움. 지금 값은 그대로 쓰고, 다음 부팅부터 코드 기본값 사용");
+}
 
 // =============================================================
 //  구동모터
@@ -339,6 +473,7 @@ bool eccHoldHere(int i) {
 void eccSetupOne(int i, bool keepTurns, int32_t before) {
   uint8_t id = ECC_ID[i];
   eccSafe[i] = false;
+  eccPosCache[i] = NAN;
   eccOnline[i] = dxl.ping(id);
   if (!eccOnline[i]) { eccTrusted[i] = false; return; }
 
@@ -371,6 +506,8 @@ void eccSetupOne(int i, bool keepTurns, int32_t before) {
   } else {
     eccTrusted[i] = eccAnchorHome(i, now);   // 창 밖이면 아래 eccHoldHere 가 토크를 안 켜고 경고함
   }
+  eccPosCache[i] = rawToDeg(i, now);
+  eccErrCache[i] = (uint8_t)dxl.readControlTableItem(ControlTableItem::HARDWARE_ERROR_STATUS, id);
   eccHoldHere(i);
 }
 
@@ -469,17 +606,20 @@ void eccMonitorStep() {
 
   int32_t pos;
   if (!eccReadPos(i, pos)) {
+    eccPosCache[i] = NAN;
     eccOnline[i]  = false;
     eccTrusted[i] = false;
     eccLock(i, "통신 끊김 (편심 전원/배선?) -> 회전수 기준 잃음. 배선 눈으로 확인 후 r");
     return;
   }
+  eccPosCache[i] = rawToDeg(i, pos);    // st 용
   if (!eccSafe[i]) return;              // 일부러 토크 끈 상태(off 등)면 통신만 확인
 
   int32_t tq = eccRead(ControlTableItem::TORQUE_ENABLE, i);
   if (dxl.getLastLibErrCode() != DXL_LIB_OK) return;
   if (tq == 0) {
     uint8_t err = (uint8_t)eccRead(ControlTableItem::HARDWARE_ERROR_STATUS, i);
+    eccErrCache[i] = err;
     if (err) {
       eccLock(i, "하드웨어 에러로 토크 꺼짐 -> r 로 재부팅 (회전수는 유지됨)");
       Serial.print("   "); printHwError(err); Serial.println();
@@ -557,6 +697,7 @@ void setEcc(int i, float deg) {
 
   // 명령이 안 먹는 대표 원인 2개를 먼저 알려줌
   uint8_t err = (uint8_t)eccRead(ControlTableItem::HARDWARE_ERROR_STATUS, i);
+  eccErrCache[i] = err;
   if (err) { Serial.print("하드웨어 에러 "); printHwError(err); Serial.println(); return; }
   if (!eccSafe[i]) { Serial.println("안전 잠금 상태 (토크 OFF / 위치 미확인) -> on 먼저"); return; }
 
@@ -612,7 +753,9 @@ void setHomeHere() {
     if (eccReadPos(i, now)) { eccHome[i] = now; eccTrusted[i] = true; }   // 이 자리 = 꼬임 없음으로 선언
     else { Serial.print("ECC "); Serial.print(NAME[i]); Serial.println(" 위치 읽기 실패 -> 홈 안 바꿈"); }
   }
-  Serial.println("홈 저장 완료 (전원 끄면 사라짐). 아래 줄을 코드에 붙여넣으면 고정돼:");
+  Serial.println("홈 저장 완료");
+  saveHome();
+  Serial.println("  (백업용: 자동 저장이 안 될 때만 아래 줄을 코드에 붙여넣기)");
   Serial.print("int32_t eccHome[4] = {");
   for (int i = 0; i < 4; i++) {
     Serial.print(((eccHome[i] % 4096) + 4096) % 4096);   // 0~4095로 정리해서 출력
@@ -702,9 +845,23 @@ float robotRoll()  { return imuRollSign  * (IMU.rpy[imuRollAxis]  - imuOff[imuRo
 //  ※ 이게 '음의 되먹임'이 되려면 "명령 pitch + 를 주면 측정 pitch 도 +" 여야 함 = cal 이 확인하는 것
 //    반대면 보정할수록 더 기울어짐 (예전 증상)
 void levelStep() {
-  // 가감속·회전 중엔 가속도가 기울기처럼 보임 -> 보정 멈추고, 끝난 뒤 LV_SETTLE_MS 기다렸다 재개
-  bool busy = fabsf(curL - targetL) > 0.5f || fabsf(curR - targetR) > 0.5f || targetL != targetR;
-  if (busy) { lvHoldUntil = millis() + LV_SETTLE_MS; return; }
+  // 크게 가감속·회전할 땐 가속도·진동이 기울기처럼 보임 -> 보정 멈추고, 끝난 뒤 LV_SETTLE_MS 기다렸다 재개
+  //  ※ 예전 조건(좌우가 1만 달라도 멈춤)은 파이 자율주행의 방향 보정 때문에 거의 항상 '멈춤'이었음
+  //    작은 방향 보정의 원심 가속도는 0.1도 수준이라 무시해도 됨
+  int   turnAmt = abs(targetL - targetR);
+  float rampAmt = fmaxf(fabsf(curL - targetL), fabsf(curR - targetR));
+  bool  busy    = turnAmt > LV_TURN_TH || rampAmt > LV_RAMP_TH;
+  if (busy) {
+    if (!lvBusy) { lvBusy = true; lvBusySince = millis(); }
+    lvHoldUntil = millis() + LV_SETTLE_MS;
+    if (millis() - lvBusySince > 3000 && millis() - lvLastHoldMsg > 3000) {
+      lvLastHoldMsg = millis();
+      Serial.print("수평 유지 대기 중: 3초 넘게 회전/가감속 (좌우 차 "); Serial.print(turnAmt);
+      Serial.println(") -> 경사 위에선 회전을 줄이거나 짧게");
+    }
+    return;
+  }
+  lvBusy = false;
   if ((long)(millis() - lvHoldUntil) < 0) return;
 
   float dt = LV_MS / 1000.0;
@@ -785,6 +942,7 @@ void imuZero() {
   Serial.print("IMU 0점 저장 (raw rpy0 "); Serial.print(imuOff[0], 2);
   Serial.print(" / rpy1 "); Serial.print(imuOff[1], 2);
   Serial.println(")  ※ 평평한 바닥에서 가만히 있을 때 해야 함");
+  saveZero();
 }
 
 // cal : IMU 축·부호 자동 맞추기
@@ -829,7 +987,8 @@ void imuCalibrate() {
 
   Serial.print("cal 완료: 실제로 기운 양 pitch "); Serial.print(fabsf(dP[pa]), 1);
   Serial.print("도 / roll "); Serial.print(fabsf(dR[ra]), 1); Serial.println("도 (명령 5도)");
-  Serial.println("전원 끄면 사라짐. 아래 두 줄을 코드에 붙여넣으면 고정돼:");
+  saveAxes();
+  Serial.println("  (백업용: 자동 저장이 안 될 때만 아래 두 줄을 코드에 붙여넣기)");
   Serial.print("int imuPitchAxis = "); Serial.print(imuPitchAxis);
   Serial.print(", imuPitchSign = "); Serial.print(imuPitchSign > 0 ? "+1" : "-1"); Serial.println(";");
   Serial.print("int imuRollAxis  = "); Serial.print(imuRollAxis);
@@ -844,7 +1003,7 @@ void printImu() {
   Serial.print(" rpy1 "); Serial.print(IMU.rpy[1], 1);
   Serial.print("   | cmd pitch "); Serial.print(posePitch, 1);
   Serial.print(" roll "); Serial.print(poseRoll, 1);
-  Serial.println(lvOn ? "  [LV ON]" : "");
+  Serial.println(lvOn ? (lvBusy ? "  [LV ON - 회전/가감속이라 잠깐 대기]" : "  [LV ON]") : "");
 }
 
 // =============================================================
@@ -881,10 +1040,10 @@ void printStatus() {
     Serial.print(",");
     if (eccOnline[i]) onlineMask |= (1 << i);
     if (eccSafe[i])   safeMask   |= (1 << i);
-    int32_t raw;
-    if (eccOnline[i] && eccReadPos(i, raw)) Serial.print(rawToDeg(i, raw), 1);
+    // 예전엔 여기서 버스를 8번 읽어서 st 한 번에 ~45ms 멈춤 -> 배경 감시가 읽어둔 값 사용
+    if (eccOnline[i] && !isnan(eccPosCache[i])) Serial.print(eccPosCache[i], 1);
     else Serial.print("nan");
-    if (eccOnline[i] && (uint8_t)eccRead(ControlTableItem::HARDWARE_ERROR_STATUS, i)) errMask |= (1 << i);
+    if (eccOnline[i] && eccErrCache[i]) errMask |= (1 << i);
   }
   Serial.print(","); Serial.print(safeMask);
   Serial.print(","); Serial.print(onlineMask);
@@ -926,6 +1085,8 @@ void handleLine(String s) {
   else if (s == "aa")  setTarget(-TURN_SPEED, TURN_SPEED);   // 제자리 좌회전
   else if (s == "dd")  setTarget(TURN_SPEED, -TURN_SPEED);   // 제자리 우회전
   else if (s.startsWith("m ") || s.startsWith("v ")) handleLR(s);
+  else if (s == "ee")  { settingsShow();    return; }   // ※ 아래 'e' 편심 명령보다 먼저 확인해야 함
+  else if (s == "ee clear") { settingsClear(); return; }
   else if (s == "p")   { printEcc();        return; }
   else if (s == "i")   { infoEcc();         return; }
   else if (s == "r")   { rebootEcc();       return; }
@@ -977,6 +1138,7 @@ void setup() {
   }
   drive(0);
 
+  settingsLoad();   // 저장된 홈(z)·IMU 축(cal)·0점(lz) 먼저 불러옴 (편심 설정에 홈이 필요)
   IMU.begin();
   eccInit();
 
@@ -986,7 +1148,8 @@ void setup() {
   Serial.println(" 회전: a / d (피벗) / aa / dd (제자리) / m 50 120 / v 100 30");
   Serial.println(" 편심: e 30 / e2 -15 / p / i / on / off / z / r / u / u go");
   Serial.println(" 자세: t 0 0 / t 5 -3 / h auto / h 30 / imu / lz / cal / lv on / lv off");
-  Serial.println(" 경사 수평 주행: (평지) lz -> cal -> lv on -> f");
+  Serial.println(" 저장: ee / ee clear  (z / cal / lz 는 자동 저장)");
+  Serial.println(" 경사 수평 주행: (평지) lz -> cal (처음 한 번) -> lv on -> f");
   printEcc();
 }
 

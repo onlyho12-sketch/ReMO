@@ -37,7 +37,7 @@
 |---|---|---|
 | `software/` | 라즈베리파이 | 자율주행 `remo_nav` (웹캠 + 2D 라이다 인식 → 우회·턱 넘기 판단 → OpenCR 명령) + 웹 UI + 캘리브레이션 도구 |
 | `ReMO_UI/` | 라즈베리파이 | 자율주행 없이 수동 조종·자세 제어만 하는 폰 UI (가벼운 버전) |
-| `firmware/remo_drive_ecc5/` | OpenCR | **지금 올려 쓰는 펌웨어** (팀원 ecc5 + 파이 통신, `ecc5+pi2`) |
+| `firmware/remo_drive_ecc7/` | OpenCR | **지금 올려 쓰는 펌웨어** (`ecc7+pi2`: 구동·편심·IMU·수평 유지 + 파이 통신 + 설정 자동 저장) |
 | `docs/opencr_protocol.md` | 펌웨어 담당 | 파이 ↔ OpenCR 통신 규약 — **펌웨어 고치기 전에 꼭 읽기** |
 
 판단은 파이가, 모터 구동·편심·IMU·안전(0.5초 워치독)은 OpenCR이 맡습니다.
@@ -59,7 +59,9 @@ python3 -m pytest -q tests        # 하드웨어 없이 테스트
 
 | 경로 | 내용 |
 |---|---|
-| `firmware/remo_drive_ecc5/` | **메인 펌웨어.** 팀원 ecc5(구동·편심·IMU·자세 제어) + 파이 통신(`lr`/`hb`/`st`/`id`, 워치독). 통신 규약은 [docs/opencr_protocol.md](docs/opencr_protocol.md) |
+| `firmware/remo_drive_ecc7/` | **메인 펌웨어 (ecc7+pi2).** 구동·편심·IMU·수평 유지 + 파이 통신(`lr`/`hb`/`st`/`id`, 워치독) + `z`/`cal`/`lz` 결과 OpenCR에 자동 저장(`ee`로 확인). 통신 규약은 [docs/opencr_protocol.md](docs/opencr_protocol.md) |
 | `firmware/motor1_test/` | 모터 1개 단품 테스트 (OpenCR + MDD10A + JGB37 엔코더) |
+
+> 처음 올린 뒤 한 번: 평지에서 `lz` → `cal` (웹 UI의 'IMU 0점' → 'IMU 축 맞추기'). 저장되니 다음부터는 안 해도 됨.
 
 > `motor1_test.ino`는 단품 테스트용 배선(DIR → D6, 엔코더 B → D3)을 씁니다. v2 전체 배선(DIR1 → J3 50, 엔코더 B → J3 54)과 다르니, 차체에 조립한 상태로 돌릴 때는 코드 상단 핀 번호를 바꾸세요.

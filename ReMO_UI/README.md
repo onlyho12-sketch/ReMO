@@ -1,23 +1,23 @@
 # ReMO_UI — 폰으로 조종 (라즈베리파이 5 ↔ OpenCR)
 
 ```
-폰 브라우저 ──(와이파이/핫스팟, HTTP)──> 라즈베리파이 5  server.py ──(USB 시리얼 115200)──> OpenCR  remo_drive_ecc5
+폰 브라우저 ──(와이파이/핫스팟, HTTP)──> 라즈베리파이 5  server.py ──(USB 시리얼 115200)──> OpenCR  remo_drive_ecc7
                                                 remo_link.py                                    구동 4 + 편심 XL430 4
 ```
 
 `remo_nav`(자율주행 v0.2)에서 **화면 디자인·3D 모델·웹 서버 구조만** 가져와, 지금 펌웨어(ecc4 텍스트 명령)로 바로 도는 수동 조종 화면으로 만든 것.
 설치할 것은 `pyserial` 하나 (서버는 파이썬 표준 라이브러리).
 
-## 1. OpenCR 펌웨어 (ecc5+pi2)
+## 1. OpenCR 펌웨어 (ecc7+pi2)
 
-`../firmware/remo_drive_ecc5/remo_drive_ecc5.ino` (저장소 최상위 firmware 폴더) = **팀원 ecc5 (2026-12-03) + 파이 통신**. 팀원 코드의 명령(`f`/`b`/`s`, `a`/`d`/`aa`/`dd`, `m`, `v`, `e`, `t`, `h`, `lv`, `on`/`off`, `r`, `u`, `z`, `lz`, `cal`, `imu`, `i`, `p`)은 **하나도 안 바뀌었고** 아래만 추가됨.
+`../firmware/remo_drive_ecc7/remo_drive_ecc7.ino` (저장소 최상위 firmware 폴더) = **팀원 ecc7 (2026-12-08): ecc5 + 파이 통신 + 설정 자동 저장 + 자율주행 중 수평 유지 수정**. 팀원 코드의 명령(`f`/`b`/`s`, `a`/`d`/`aa`/`dd`, `m`, `v`, `e`, `t`, `h`, `lv`, `on`/`off`, `r`, `u`, `z`, `lz`, `cal`, `imu`, `i`, `p`)은 **하나도 안 바뀌었고** 아래만 추가됨.
 
 | 명령 | 뜻 |
 |---|---|
 | `lr 왼 오` | 좌/우 PWM (-255~255). `m`과 같지만 출력 없음 (파이가 초당 10번 보냄) |
 | `hb` | 하트비트. `hb`/`lr`을 한 번 받으면 **워치독** 켜짐: 0.5초 조용하면 구동 정지 |
 | `st` | 상태 한 줄 `ST,ms,curL,curR,tgtL,tgtR,pitch,roll,cmdPitch,cmdRoll,lv,FL,FR,RL,RR,safe,online,err,host,yaw` (yaw는 pi2부터, 자율주행 방향 유지용) |
-| `id` | `ID,ReMO,ecc5+pi2` (파이가 연결 확인용) |
+| `id` | `ID,ReMO,ecc7+pi2` (파이가 연결 확인용) |
 | `host off` | 워치독 끄기 (시리얼 모니터로 다시 손으로 쓸 때) |
 
 팀원 코드에서 바뀐 줄은 시리얼 읽는 부분뿐 (`readStringUntil` → 안 막히는 줄 읽기, 줄이 덜 오면 1초 멈추던 문제 제거).
@@ -100,7 +100,7 @@ python3 tests/test_link.py     # 가짜 OpenCR(pty)로 연결·하트비트·상
 | `sim_link.py` | 가짜 OpenCR (`--sim`) |
 | `remo_cli.py` | SSH 콘솔 + 키보드 조종(`teleop`) |
 | `web/` | 화면 (`index.html`, `app.js`, `scene3d.js`) + three.js r170 (`vendor/`, MIT) + CAD 모델 (`model/`) |
-| `../firmware/remo_drive_ecc5/` | OpenCR 펌웨어 (저장소 최상위) |
+| `../firmware/remo_drive_ecc7/` | OpenCR 펌웨어 (저장소 최상위) |
 | `setup/` | udev 규칙, 자동 실행 서비스 |
 
 ## 아직 안 한 것

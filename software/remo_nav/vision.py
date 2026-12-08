@@ -157,16 +157,62 @@ def floor_mask(frame, cfg, cv2):
         glare = (lab[..., 0] > ref_mean[0] + getattr(cfg, "glare_dl", 20)) & \
                 (chroma < ref_chroma + getattr(cfg, "glare_chroma", 10))
         obstacle &= ~glare
-    mask = obstacle.astype(np.uint8)
+    return small, _clean(obstacle.astype(np.uint8), cfg, cv2)
+
+
+def _clean(mask, cfg, cv2):
+    """작은 점 지우기 + 작은 덩어리(노이즈) 제거: 160×120 에서 min_blob_px 픽셀보다 작으면 장애물 아님."""
     mask = cv2.morphologyEx(mask, cv2.MORPH_OPEN, np.ones((3, 3), np.uint8))
-    # 작은 덩어리(노이즈) 지우기: 160×120 에서 min_blob_px 픽셀보다 작은 빨간 점은 장애물 아님
     min_px = int(getattr(cfg, "min_blob_px", 100))
     if min_px > 1:
         n, lab_img, stats, _ = cv2.connectedComponentsWithStats(mask, connectivity=8)
         small_ids = np.where(stats[1:, cv2.CC_STAT_AREA] < min_px)[0] + 1
         if small_ids.size:
             mask[np.isin(lab_img, small_ids)] = 0
-    return small, mask
+    return mask
+
+
+# 색 범위 기본값 (OpenCV HSV: H 0~180, S·V 0~255). config camera 에 <색>_h_min 등으로 덮어쓰기
+COLOR_DEFAULTS = {
+    "blue":   {"h_min": 95, "h_max": 130, "s_min": 90,  "v_min": 40},
+    "orange": {"h_min": 5,  "h_max": 22,  "s_min": 120, "v_min": 80},
+}
+
+
+def detect_colors(cfg):
+    """camera.detect → 색 이름 목록. 'floor' 면 [] (색 모드 아님). 예: 'blue,orange' / 'blue+orange'."""
+    d = str(getattr(cfg, "detect", "floor")).lower().replace("+", ",")
+    names = [x.strip() for x in d.split(",") if x.strip() and x.strip() != "floor"]
+    return [n for n in names if n in COLOR_DEFAULTS]
+
+
+def color_mask(frame, cfg, cv2, names=None):
+    """지정한 색 픽셀 = 1 (색으로만 판단: 바닥 무늬·그림자·빛 반사·회색 무시). 160×120 (영상, 마스크).
+
+    채도(S)가 낮은 회색·흰색·반사, 어두운 곳(V)은 제외.
+    """
+    names = names if names is not None else detect_colors(cfg)
+    small = cv2.resize(frame, (160, 120))
+    hsv = cv2.cvtColor(cv2.GaussianBlur(small, (5, 5), 0), cv2.COLOR_BGR2HSV)
+    h, s, v = hsv[..., 0], hsv[..., 1], hsv[..., 2]
+    m = np.zeros(h.shape, bool)
+    for n in names:
+        d = COLOR_DEFAULTS[n]
+        g = lambda k: getattr(cfg, f"{n}_{k}", d[k])
+        m |= (h >= g("h_min")) & (h <= g("h_max")) & (s >= g("s_min")) & (v >= g("v_min"))
+    return small, _clean(m.astype(np.uint8), cfg, cv2)
+
+
+def blue_mask(frame, cfg, cv2):
+    return color_mask(frame, cfg, cv2, ["blue"])
+
+
+def obstacle_mask(frame, cfg, cv2):
+    """camera.detect 에 따라: floor = 바닥과 색이 다른 것 전부 / blue, orange, blue,orange = 그 색 물체만."""
+    names = detect_colors(cfg)
+    if names:
+        return color_mask(frame, cfg, cv2, names)
+    return floor_mask(frame, cfg, cv2)
 
 
 def effective_tilt(cfg, pitch_deg: float = 0.0) -> float:
@@ -183,7 +229,7 @@ def band_hits(frame, cfg, cv2, pitch_deg: float = 0.0):
     pitch_deg: 그 프레임 때 차체 피치(IMU, + = 앞 숙임). 편심 자세로 차체가 기울면 웹캠도 같이 기울어서 보정.
     """
     tilt = effective_tilt(cfg, pitch_deg)
-    _, mask = floor_mask(frame, cfg, cv2)
+    _, mask = obstacle_mask(frame, cfg, cv2)
     h, w = mask.shape[:2]
     f = (w / 2) / math.tan(math.radians(cfg.hfov_deg / 2))
     cy = h / 2
