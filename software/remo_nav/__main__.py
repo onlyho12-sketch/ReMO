@@ -120,8 +120,8 @@ class RealBackend:
         frame = self.camera_frame()
         if frame is None:
             return None
-        from .vision import floor_mask
-        return floor_mask(frame, self.cfg.camera, self.cam.cv2)
+        from .vision import obstacle_mask
+        return obstacle_mask(frame, self.cfg.camera, self.cam.cv2)
 
     def camera_frame(self):
         return self.cam.frame() if self.cam else None

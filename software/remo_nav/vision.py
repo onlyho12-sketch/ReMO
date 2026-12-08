@@ -157,16 +157,39 @@ def floor_mask(frame, cfg, cv2):
         glare = (lab[..., 0] > ref_mean[0] + getattr(cfg, "glare_dl", 20)) & \
                 (chroma < ref_chroma + getattr(cfg, "glare_chroma", 10))
         obstacle &= ~glare
-    mask = obstacle.astype(np.uint8)
+    return small, _clean(obstacle.astype(np.uint8), cfg, cv2)
+
+
+def _clean(mask, cfg, cv2):
+    """작은 점 지우기 + 작은 덩어리(노이즈) 제거: 160×120 에서 min_blob_px 픽셀보다 작으면 장애물 아님."""
     mask = cv2.morphologyEx(mask, cv2.MORPH_OPEN, np.ones((3, 3), np.uint8))
-    # 작은 덩어리(노이즈) 지우기: 160×120 에서 min_blob_px 픽셀보다 작은 빨간 점은 장애물 아님
     min_px = int(getattr(cfg, "min_blob_px", 100))
     if min_px > 1:
         n, lab_img, stats, _ = cv2.connectedComponentsWithStats(mask, connectivity=8)
         small_ids = np.where(stats[1:, cv2.CC_STAT_AREA] < min_px)[0] + 1
         if small_ids.size:
             mask[np.isin(lab_img, small_ids)] = 0
-    return small, mask
+    return mask
+
+
+def blue_mask(frame, cfg, cv2):
+    """파란 픽셀 = 1 (색으로만 판단, 바닥 무늬·그림자·반사 무시). 160×120 (영상, 마스크).
+
+    OpenCV HSV: H 0~180 (파랑 ≈ 100~125), S·V 0~255. 채도(S)가 낮은 회색·흰색, 어두운 곳(V)은 제외.
+    """
+    small = cv2.resize(frame, (160, 120))
+    hsv = cv2.cvtColor(cv2.GaussianBlur(small, (5, 5), 0), cv2.COLOR_BGR2HSV)
+    h, s, v = hsv[..., 0], hsv[..., 1], hsv[..., 2]
+    m = (h >= getattr(cfg, "blue_h_min", 95)) & (h <= getattr(cfg, "blue_h_max", 130)) & \
+        (s >= getattr(cfg, "blue_s_min", 90)) & (v >= getattr(cfg, "blue_v_min", 40))
+    return small, _clean(m.astype(np.uint8), cfg, cv2)
+
+
+def obstacle_mask(frame, cfg, cv2):
+    """camera.detect 에 따라: floor = 바닥과 색이 다른 것 전부 / blue = 파란 물체만."""
+    if str(getattr(cfg, "detect", "floor")).lower() == "blue":
+        return blue_mask(frame, cfg, cv2)
+    return floor_mask(frame, cfg, cv2)
 
 
 def effective_tilt(cfg, pitch_deg: float = 0.0) -> float:
@@ -183,7 +206,7 @@ def band_hits(frame, cfg, cv2, pitch_deg: float = 0.0):
     pitch_deg: 그 프레임 때 차체 피치(IMU, + = 앞 숙임). 편심 자세로 차체가 기울면 웹캠도 같이 기울어서 보정.
     """
     tilt = effective_tilt(cfg, pitch_deg)
-    _, mask = floor_mask(frame, cfg, cv2)
+    _, mask = obstacle_mask(frame, cfg, cv2)
     h, w = mask.shape[:2]
     f = (w / 2) / math.tan(math.radians(cfg.hfov_deg / 2))
     cy = h / 2
