@@ -182,3 +182,17 @@ def test_gate_mode_in_sim(cfg):
     assert "게이트: 색 장애물" in log and "오른쪽으로 60" in log, log
     assert b.collisions == 0
     assert min(y for _, _, y, *_ in b.traj) < -150, "오른쪽으로 안 감"
+
+
+def test_retrace_return_after_delivery(cfg):
+    """물건 전달 시나리오: 게이트로 상자를 비켜 간 뒤 '복귀' → 수평 유지 ON, 180° 돌아 왔던 길로 출발점 도착."""
+    cfg.gate.enabled = True
+    cfg.camera.detect = "blue"
+    sent = []
+    m, b = go(cfg, "tall_box", [(0.1, lambda s: s.mission.submit({"cmd": "start"})),
+                                (14.0, lambda s: (sent.extend(s.mission.ocr_out), s.mission.submit({"cmd": "return"})))], 60)
+    log = msgs(m)
+    assert "복귀: 수평 유지 ON" in log and "180° 회전" in log and "왔던 길 되짚기" in log, log
+    assert "출발점 도착" in log, log
+    assert math.hypot(b.x, b.y) < 400, f"실제 위치 ({b.x:.0f}, {b.y:.0f})"
+    assert b.collisions == 0

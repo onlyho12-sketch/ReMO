@@ -115,6 +115,15 @@ gate:                      # 색 + 라이다 AND 게이트 회피 (enabled 면 �
   heading_gain: 2.0
   turn_timeout_s: 4.0      # 예상 회전 시간 + 이만큼 넘으면 정지 (yaw 부호 틀림 등)
 
+retrace:                   # 출발점 복귀 = 왔던 경로 되짚기 (물건 전달 후 복귀). false 면 예전 방식(목표 방향으로 우회하며 감)
+  enabled: true
+  turn_180: true           # 복귀 시작할 때 제자리 180° 돌기 (도는 동안 장애물 판단 안 함)
+  level_on: true           # 복귀 시작할 때 수평 유지 켜기 (lv on)
+  lookahead_mm: 250        # 경로에서 이만큼 앞 점을 바라보며 따라감
+  cruise_mm_s: 180         # 되짚는 속도 (속도 단계 적용)
+  stop_mm: 200             # 라이다 정면이 이 이하면 멈춰서 기다림 (경로가 정해져 있어 돌아가지 않음)
+  heading_gain: 2.0
+
 opencr:
   protocol: ecc5           # ecc5 = 지금 펌웨어(remo_drive_ecc5, lr/st 통신) / legacy = 예전 $CMD/$STA
   port: auto               # auto = /dev/opencr → USB ID → /dev/ttyACM* 순서로 찾음
