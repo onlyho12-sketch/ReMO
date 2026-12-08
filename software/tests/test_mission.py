@@ -174,11 +174,11 @@ def test_speed_command_clamped():
 
 
 def test_gate_mode_in_sim(cfg):
-    """gate.enabled: 시뮬레이터 상자(라이다 + 웹캠 점) 앞에서 왼쪽 60° 돌아 비켜 감, 충돌 없음."""
+    """gate.enabled: 시뮬레이터 상자(라이다 + 웹캠 점) 앞에서 오른쪽 60° 돌아 비켜 감, 충돌 없음."""
     cfg.gate.enabled = True
     cfg.camera.detect = "blue"          # 시뮬레이터 웹캠 점 = 색 물체로 취급
     m, b = go(cfg, "tall_box", [(0.1, lambda s: s.mission.submit({"cmd": "start"}))], 12)
     log = msgs(m)
-    assert "게이트: 색 장애물" in log and "왼쪽으로 60" in log, log
+    assert "게이트: 색 장애물" in log and "오른쪽으로 60" in log, log
     assert b.collisions == 0
-    assert max(y for _, _, y, *_ in b.traj) > 150, "왼쪽으로 안 감"
+    assert min(y for _, _, y, *_ in b.traj) < -150, "오른쪽으로 안 감"

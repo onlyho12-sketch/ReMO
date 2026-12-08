@@ -1,4 +1,4 @@
-"""게이트 회피: 색 + 라이다 AND, 왼쪽 60 → 오른쪽 120 → 뒤, 도는 동안 판단 안 함."""
+"""게이트 회피: 색 + 라이다 AND, 오른쪽 60 → 왼쪽 120 → 뒤, 도는 동안 판단 안 함."""
 import math
 
 import numpy as np
@@ -40,14 +40,14 @@ def run(obstacles, color_on=True, steps=400, dt=0.1):
     return g, math.degrees(yaw), log
 
 
-def test_left_clear_goes_left():
-    g, yaw, _ = run([(0, 200)])                       # 정면만 막힘
-    assert g.state == CRUISE and abs(math.degrees(g.H) - 60) < 6
-
-
-def test_left_blocked_goes_right_60():
-    g, yaw, _ = run([(0, 200), (60, 200)])            # 정면 + 왼쪽 막힘
+def test_right_first():
+    g, yaw, _ = run([(0, 200)])                       # 정면만 막힘 → 오른쪽 60
     assert g.state == CRUISE and abs(math.degrees(g.H) + 60) < 6
+
+
+def test_right_blocked_goes_left_60():
+    g, yaw, _ = run([(0, 200), (-60, 200)])           # 정면 + 오른쪽 막힘 → 왼쪽으로 120 = 처음 기준 왼쪽 60
+    assert g.state == CRUISE and abs(math.degrees(g.H) - 60) < 6
 
 
 def test_both_blocked_turns_back():
@@ -76,14 +76,14 @@ def test_no_obstacle_check_while_turning(monkeypatch):
     monkeypatch.setattr(g, "blocked", lambda *a: calls.append(1) or True)
     monkeypatch.setattr(g, "color_front", lambda *a: calls.append(1) or True)
     for k in range(5):                                    # 도는 중: 장애물이 보여도 판단 안 함
-        cmd = g.step(wall_at(0, 100, 0.2 * k), wall_at(0, 100, 0.2 * k), 0.2 * k, 0.1 * (k + 1))
-        assert cmd.state == TURN and cmd.w > 0
+        cmd = g.step(wall_at(0, 100, -0.2 * k), wall_at(0, 100, -0.2 * k), -0.2 * k, 0.1 * (k + 1))
+        assert cmd.state == TURN and cmd.w < 0           # 오른쪽 회전
     assert calls == []
 
 
 def test_new_heading_is_new_base():
     g, _, _ = run([(0, 200)])
-    assert abs(math.degrees(g.H) - 60) < 6
+    assert abs(math.degrees(g.H) + 60) < 6
     yaw = g.H
-    g.step(wall_at(60, 200, yaw), wall_at(60, 200, yaw), yaw, 100.0)   # 새 방향에서 또 막힘
-    assert g.state == TURN and abs(math.degrees(g.target) - 120) < 1   # 새 방향 기준 왼쪽 60
+    g.step(wall_at(-60, 200, yaw), wall_at(-60, 200, yaw), yaw, 100.0)   # 새 방향에서 또 막힘
+    assert g.state == TURN and abs(math.degrees(g.target) + 120) < 1     # 새 방향 기준 오른쪽 60

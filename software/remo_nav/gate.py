@@ -3,12 +3,12 @@
 장애물 = 웹캠에 색 물체(파랑·주황)가 정면에 보이고  AND  라이다 정면 거리가 trigger_mm 이하.
 
     CRUISE   지금 방향(H)을 IMU yaw 로 유지하며 직진
-             AND 게이트가 켜지면 → 기준 B = H 로 잡고 왼쪽 60° 회전
+             AND 게이트가 켜지면 → 기준 B = H 로 잡고 오른쪽 60° 회전
     TURN     목표 각도까지 제자리 회전. ※ 도는 동안은 장애물 판단 안 함 (판단이 꼬이지 않게)
     SETTLE   멈춰서 settle_s 동안 웹캠·라이다가 새 방향을 보게 기다림
     CHECK    새 방향 정면이 막혔나? (AND 게이트, 거리 check_mm)
              비었으면 → 그 방향이 새 H → CRUISE  (방향이 바뀌어도 다음 장애물에 같은 규칙)
-             막혔으면 → 다음 후보로 회전:  B+60(왼쪽) → B-60(오른쪽으로 120) → B+180(오른쪽으로 120 더 = 뒤로)
+             막혔으면 → 다음 후보로 회전:  B-60(오른쪽) → B+60(왼쪽으로 120) → B+180(왼쪽으로 120 더 = 뒤로)
              세 방향 다 막힘 → 정지 (FAIL)
 
 안전망: 색과 상관없이 라이다 정면이 lidar_stop_mm 이하면 직진만 멈추고 기다림 (색 없는 벽에 박지 않게).
@@ -42,7 +42,7 @@ class GateNav:
         self.color_mm = float(_get(g, "color_mm", 800))          # 웹캠 색 물체를 정면으로 인정하는 거리
         self.color_side_mm = float(_get(g, "color_side_mm", 80))  # 통로 폭 + 이만큼 옆까지 색 물체 인정
         self.lidar_stop_mm = float(_get(g, "lidar_stop_mm", 120))
-        steps = _get(g, "turn_steps_deg", [60, -60, 180])        # 기준 방향 대비 후보 (+ = 왼쪽)
+        steps = _get(g, "turn_steps_deg", [-60, 60, 180])        # 기준 방향 대비 후보 (+ = 왼쪽, - = 오른쪽)
         self.steps = [math.radians(float(a)) for a in steps]
         self.turn_w = float(_get(g, "turn_w", 0.9))              # 회전 속도 rad/s
         self.min_w = float(_get(g, "min_turn_w", 0.45))          # 목표 근처에서도 이 이상 (스키드 회전 멈춤 방지)
