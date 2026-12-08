@@ -150,7 +150,7 @@ web:
   video_fps: 8             # 웹캠 영상 전송 주기 (Wi-Fi가 느리면 낮추기)
 
 mission:
-  auto_max_distance_mm: 6000  # 자율주행으로 출발점에서 이만큼 멀어지면 정지 (0 = 제한 없음)
+  auto_max_distance_mm: 0     # 자율주행으로 출발점에서 이만큼 멀어지면 정지 (0 = 제한 없음). 예: 6000 = 6m
   arrive_mm: 200              # 복귀할 때 출발점 이 거리 안이면 도착
   manual_max_speed: 200       # 수동 조종 최고 속도 mm/s
   speed_level: 5            # 시작 속도 단계 1~10 (자율주행·수동 공통, 10 = motion 설정값 그대로). UI 에서 바꿈
