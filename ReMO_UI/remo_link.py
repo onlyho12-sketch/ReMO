@@ -262,6 +262,14 @@ class RemoLink:
     def imu_zero(self) -> bool:
         return self.send("lz")
 
+    def imu_cal(self) -> bool:
+        """IMU 축·부호 자동 맞추기 (펌웨어 ecc6+, 약 13초, 끝나면 OpenCR에 자동 저장)."""
+        return self.send("cal")
+
+    def show_settings(self) -> bool:
+        """OpenCR에 저장된 홈·IMU 축·0점 출력 (펌웨어 ecc6+, 결과는 로그 줄로 옴)."""
+        return self.send("ee")
+
     def reboot_ecc(self) -> bool:
         return self.send("r")
 

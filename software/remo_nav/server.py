@@ -5,7 +5,7 @@
   POST /api/cmd       명령 {"cmd": "start" | "stop" | "estop" | "reset" | "return" | "set_home"
                              | "manual" (v, w: -1~1) | "manual_release" | "hb" | "sim_fault" (name, on)
                              | 자세·편심: "pose" (pitch, roll) | "level" (on) | "height" (mm|null) | "torque" (on)
-                               | "reboot_ecc" | "imu_zero" | "ecc" (deg, motor?) | "raw" (line)}
+                               | "reboot_ecc" | "imu_zero" | "imu_cal" | "settings" | "ecc" (deg, motor?) | "raw" (line)}
   GET  /video.mjpg    웹캠 영상 (바닥이 아닌 부분 빨갛게 표시, opencv 필요)
   GET  /app.js, /scene3d.js, /vendor/*, /model/*   화면 파일 (three.js r170, 3D 모델)
 
@@ -27,7 +27,7 @@ import numpy as np
 from .mission import MODE_LABEL, SENSOR_LABEL
 
 WEB_DIR = Path(__file__).resolve().parent / "web"
-OCR_CMDS = ("pose", "level", "height", "torque", "reboot_ecc", "imu_zero", "ecc", "raw")
+OCR_CMDS = ("pose", "level", "height", "torque", "reboot_ecc", "imu_zero", "imu_cal", "settings", "ecc", "raw")
 STATIC_TYPES = {".js": "text/javascript; charset=utf-8", ".json": "application/json; charset=utf-8",
                 ".bin": "application/octet-stream", ".txt": "text/plain; charset=utf-8", ".css": "text/css; charset=utf-8"}
 
@@ -224,6 +224,12 @@ class WebServer:
             line = "r"
         elif name == "imu_zero":
             line = "lz"
+        elif name == "imu_cal":   # ecc6+ : IMU 축·부호 자동 맞추기 (약 13초, 끝나면 OpenCR에 자동 저장)
+            if self.mission.mode in ("AUTO", "RETURN", "MANUAL"):
+                return {"ok": False, "error": "주행 중엔 안 됨 — 정지한 뒤 평지에서"}
+            line = "cal"
+        elif name == "settings":  # ecc6+ : OpenCR에 저장된 홈·IMU 축·0점 보기 (결과는 OpenCR 로그)
+            line = "ee"
         elif name == "ecc":
             m = c.get("motor")
             deg = num("deg", -20, 170)
