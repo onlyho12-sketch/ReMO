@@ -1,0 +1,2 @@
+# OpenCR 를 항상 /dev/opencr 로 (ttyACM0/1 순서 바뀌어도 OK) + ModemManager 가 건드리지 않게
+SUBSYSTEM=="tty", ATTRS{idVendor}=="0483", ATTRS{idProduct}=="5740", SYMLINK+="opencr", MODE="0666", ENV{ID_MM_DEVICE_IGNORE}="1"

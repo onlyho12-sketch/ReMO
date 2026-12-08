@@ -31,14 +31,35 @@
   - 1단계: 차체 밖에 두고 USB-C 5V 5A 어댑터로 전원 공급, 웹캠·라이다·OpenCR은 USB 테더로 연결, 노트북과는 LAN SSH
   - 2단계: 전용 배터리 홀더 팩 → 5V 6A급 강압 컨버터 → USB-C (`config.txt`에 `usb_max_current_enable=1`)
 
+## 구조 한눈에
+
+| 폴더 | 누가 | 내용 |
+|---|---|---|
+| `software/` | 라즈베리파이 | 자율주행 `remo_nav` (웹캠 + 2D 라이다 인식 → 우회·턱 넘기 판단 → OpenCR 명령) + 웹 UI + 캘리브레이션 도구 |
+| `ReMO_UI/` | 라즈베리파이 | 자율주행 없이 수동 조종·자세 제어만 하는 폰 UI (가벼운 버전) |
+| `firmware/remo_drive_ecc5/` | OpenCR | **지금 올려 쓰는 펌웨어** (팀원 ecc5 + 파이 통신, `ecc5+pi2`) |
+| `docs/opencr_protocol.md` | 펌웨어 담당 | 파이 ↔ OpenCR 통신 규약 — **펌웨어 고치기 전에 꼭 읽기** |
+
+판단은 파이가, 모터 구동·편심·IMU·안전(0.5초 워치독)은 OpenCR이 맡습니다.
+
 ## 자율주행 (Raspberry Pi 5)
 
-`software/` — 넘을 수 있는 턱은 편심 모드로 넘고, 못 넘는 장애물은 우회하는 v0.1. 하드웨어 없이 돌려 보는 시뮬레이션 포함. 자세한 내용은 [software/README.md](software/README.md).
+`software/` — 웹캠 + 2D 라이다만 사용. 라이다에 걸리는(스캔면보다 높은) 장애물은 우회하고, 웹캠에만 보이는 낮은 턱은 넘습니다. 하드웨어 없이 돌려 보는 시뮬레이션 포함. 자세한 내용은 [software/README.md](software/README.md).
+
+```bash
+cd software
+python3 tools/calibrate.py        # 라이다·웹캠 캘리브레이션 (처음 한 번)
+python3 -m remo_nav --web         # 자율주행 + 웹 UI → http://<파이 주소>:8000
+python3 -m pytest -q tests        # 하드웨어 없이 테스트
+```
+
+> `software/config.yaml`의 라이다·웹캠 값은 로봇마다 다릅니다. 실제 로봇의 캘리브레이션 값은 파이의 `config.yaml`에 있습니다.
 
 ## 펌웨어
 
 | 경로 | 내용 |
 |---|---|
+| `firmware/remo_drive_ecc5/` | **메인 펌웨어.** 팀원 ecc5(구동·편심·IMU·자세 제어) + 파이 통신(`lr`/`hb`/`st`/`id`, 워치독). 통신 규약은 [docs/opencr_protocol.md](docs/opencr_protocol.md) |
 | `firmware/motor1_test/` | 모터 1개 단품 테스트 (OpenCR + MDD10A + JGB37 엔코더) |
 
 > `motor1_test.ino`는 단품 테스트용 배선(DIR → D6, 엔코더 B → D3)을 씁니다. v2 전체 배선(DIR1 → J3 50, 엔코더 B → J3 54)과 다르니, 차체에 조립한 상태로 돌릴 때는 코드 상단 핀 번호를 바꾸세요.

@@ -33,7 +33,8 @@ decision:
   confirm_frames: 3        # 같은 판단이 연속 N 프레임 나와야 확정
   climb_trigger_mm: 90     # 낮은 턱까지 이 거리면 OpenCR에 턱 넘기 모드 요청
   climb_max_s: 15.0        # 턱 넘기 최대 시간 (넘으면 정지). 턱 깊이 + 차체 길이를 지나는 시간보다 길게
-  climb_enabled: true
+  climb_enabled: true      # 2026-12-04: 켬 = 웹캠에만 보이는 낮은 턱은 넘음 (지금 펌웨어엔 편심 순서가 없어서 '저속으로 밀고 지나가기')
+  avoid_only_tall: true    # 우회는 라이다에 잡히는 것(= 라이다 스캔면보다 높은 것)만. 턱 넘기가 막히면(고장·라이다 끊김) 자동으로 다 피함
   goal_align_deg: 20       # 목표 방향과 이 이내로 정렬돼 있을 때만 턱 넘기 시도
 
 lidar:
@@ -42,15 +43,17 @@ lidar:
   baud: 230400
   x_mm: 60                 # 로봇 중심 기준 장착 위치 (전방 +)
   y_mm: 0
-  height_mm: 150           # 지면 기준 스캔면 높이 — 이보다 낮은 장애물은 라이다에 안 보임
+  height_mm: 150           # 지면 기준 스캔면 높이 — 이보다 낮은 장애물은 라이다에 안 보임. 센서 두 개 모드에선 이게 곧 "넘을 수 있는 한계" (TODO 실측)
   angle_offset_deg: 0      # 라이다 0° 방향이 로봇 정면과 다르면 보정
   clockwise: true          # LD19/D500은 시계 방향 각도
   min_range_mm: 30
   max_range_mm: 6000
   self_filter_mm: 30       # 차체 안쪽(자기 몸) 점 제거 여유
+  fov_deg: 360             # 로봇 정면 기준 보는 각도 (예: 180 = 좌우 90°씩). 옆 기둥·웹캠에 가리는 쪽 버리기. calibrate.py 가 제안
+  floor_filter: true       # 차체가 기울어 스캔면이 바닥을 찍은 점 버리기 (IMU 피치·롤 사용)
 
 tof:
-  enabled: true
+  enabled: false           # 2026-12-04: 센서는 라이다 + 웹캠 두 개만 씀
   driver: vl53l0x          # 받은 ToF 칩 이름 확인 후 vl53l0x / vl53l1x 선택
   x_mm: 160                # 앞 범퍼에 장착
   y_mm: 0
@@ -67,18 +70,41 @@ camera:
   x_mm: 120
   height_mm: 180           # 카메라 렌즈 높이
   tilt_deg: 30             # 아래로 숙인 각도
+  pitch_comp: true         # 차체 피치(IMU)를 숙인 각도에 더해서 거리 보정 (편심 자세로 앞이 숙여지거나 들릴 때)
+  pitch_comp_max_deg: 20   # 이보다 큰 기울기는 이 값으로 자름
   hfov_deg: 60             # 로지텍 C270 계열 ≈ 60°
   bands: 16                # 화면을 세로 띠 N개로 나눠 띠마다 장애물 거리 추정
   floor_thresh: 18.0       # 바닥 색과의 Lab 색 거리 임계값 (조명에 맞춰 튜닝)
+  light_weight: 0.5        # 밝기 차이 반영 비율 (낮을수록 그림자·반사에 둔감)
+  glare_filter: true       # 빛 반사 = 바닥보다 밝고 색이 거의 없는 곳 → 바닥으로 봄
+  glare_dl: 20             # 바닥보다 이만큼(0~255) 밝으면 반사 후보. 반사가 아직 빨갛게 뜨면 낮춤
+  glare_chroma: 10         # 바닥보다 색이 이만큼 이내면 반사. ※ 흰색·은색 낮은 물체는 카메라가 놓칠 수 있음 (라이다는 봄)
+  # ---- 노이즈 줄이기 (빨간 점 하나에 제자리 회전하던 문제, 2026-12-04) ----
+  min_blob_px: 100         # 160×120 축소 화면에서 이 픽셀보다 작은 빨간 덩어리는 무시. 아직 점에 반응하면 키움 (150~250)
+  min_rows: 4              # 띠 안에서 위아래로 이만큼 이어져야 장애물
+  min_bands: 2             # 옆으로 띠 2개 이상 이어져야 장애물 (띠 1개 ≈ 시야 3.75°, 50cm 앞에서 약 3cm 폭)
+  confirm_frames: 3        # 최근 confirm_window 프레임 중 이만큼 보여야 인정 (깜빡이는 노이즈 제거)
+  confirm_window: 4
   min_range_mm: 150
   max_range_mm: 1500
 
 opencr:
-  port: /dev/ttyACM0
+  protocol: ecc5           # ecc5 = 지금 펌웨어(remo_drive_ecc5, lr/st 통신) / legacy = 예전 $CMD/$STA
+  port: auto               # auto = /dev/opencr → USB ID → /dev/ttyACM* 순서로 찾음
   baud: 115200
+  yaw_sign: 1              # 로봇을 손으로 왼쪽으로 돌렸을 때 yaw 가 늘면 1, 줄면 -1 (펌웨어 ecc5+pi2 부터 yaw 옴)
+  pitch_sign: 1            # 이 값 1 일 때 로봇 앞을 손으로 눌러 숙이면 UI IMU pitch 가 + 여야 정상. - 로 나오면 -1 로 (웹캠 거리 보정·라이다 바닥 걸러내기 둘 다 씀)
+  roll_sign: 1             # 이 값 1 일 때 왼쪽을 눌러 내리면 UI roll 이 + 여야 정상. - 면 -1 로
+  drive:                   # v(mm/s)·w(rad/s) → 좌우 PWM 변환. 엔코더 붙기 전 근사값 (TODO 실측)
+    max_mm_s: 300          # PWM 255 로 직진할 때 실제 속도. 재는 법: lr 200 200 으로 2초 → 간 거리(mm)/2 × 255/200
+    min_pwm: 40            # 바퀴가 겨우 돌기 시작하는 PWM
+    max_pwm: 200           # 안전 상한 (처음엔 낮게)
+    track_eff_mm: 450      # 제자리 회전 보정. 명령보다 덜 돌면 키우고 더 돌면 줄임 (스키드는 실제 윤거보다 큼)
+  climb:
+    drive_s: 4.0           # 턱 넘기(임시): 이 시간 동안 climb_speed 로 저속 주행만. 편심 동작은 아직 없음
   # HC-SR04 ×3 (OpenCR J3 58–63) 값은 OpenCR가 상태 메시지로 올려줌
   ultrasonic:
-    enabled: true
+    enabled: false         # 2026-12-04: 초음파 안 씀
     height_mm: 40
     max_range_mm: 1500
     sensors:               # [x_mm, y_mm, 방향 deg(좌 +)]
@@ -89,3 +115,35 @@ opencr:
 log:
   enabled: true
   dir: logs
+
+# ---- 노트북 UI · 미션 (--web) ----
+web:
+  port: 8000               # 노트북 브라우저에서 http://<Pi 주소>:8000
+  stream_hz: 5             # UI로 상태 보내는 주기
+  video_fps: 8             # 웹캠 영상 전송 주기 (Wi-Fi가 느리면 낮추기)
+
+mission:
+  auto_max_distance_mm: 6000  # 자율주행으로 출발점에서 이만큼 멀어지면 정지 (0 = 제한 없음)
+  arrive_mm: 200              # 복귀할 때 출발점 이 거리 안이면 도착
+  manual_max_speed: 200       # 수동 조종 최고 속도 mm/s
+  speed_level: 5            # 시작 속도 단계 1~10 (자율주행·수동 공통, 10 = motion 설정값 그대로). UI 에서 바꿈
+  manual_max_turn: 1.0        # 수동 조종 최고 회전 rad/s
+  manual_timeout_s: 0.6       # 수동 조종 입력이 이 시간 없으면 정지 (손 떼면 멈춤)
+
+comm:
+  stop_s: 1.5              # 노트북 신호가 이 시간 끊기면 정지 (자율주행은 일시 정지)
+  return_s: 10.0           # 자율주행 중 이 시간 넘게 끊기면 출발점으로 자동 복귀
+  resume_on_reconnect: true  # 통신이 돌아오면 자율주행 자동 재개
+
+recovery:
+  stuck_window_s: 3.0      # 이 시간 동안 명령만큼 안 움직이면 끼임
+  stuck_min_travel_mm: 150
+  blocked_s: 8.0           # 빈 방향을 못 찾고 제자리 회전만 이 시간 넘으면 막힘
+  back_speed: 80           # 복구: 후진 속도 mm/s
+  back_s: 1.5              # 복구: 후진 시간 (뒤에 장애물 있으면 생략)
+  turn_deg: 70             # 복구: 빈 쪽으로 회전 각도
+  max_attempts: 3          # 이 횟수 넘게 실패하면 정지하고 수동 조종 요청
+  attempt_window_s: 60
+
+sensors:
+  lost_s: 1.0              # 이 시간 넘게 데이터가 없으면 끊김 (라이다 → 감속, ToF → 턱 넘기 금지)

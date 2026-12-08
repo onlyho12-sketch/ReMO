@@ -9,6 +9,7 @@ OpenCR 흉내: CLIMB 요청을 받으면 mode=1로 응답, 턱을 다 지나면 
 from __future__ import annotations
 
 import math
+import time
 from dataclasses import dataclass
 
 import numpy as np
@@ -71,9 +72,26 @@ def setup_korean_font(plt):
     plt.rcParams["axes.unicode_minus"] = False
 
 
+SIM_FAULTS = {
+    "lidar": "라이다 끊김",
+    "camera": "웹캠 끊김",
+    "tof": "ToF 끊김",
+    "opencr": "OpenCR 끊김",
+    "stuck": "바퀴 헛돎 (끼임)",
+    "wheel": "바퀴 1개 고장",
+    "wheel2": "바퀴 2개 고장",
+}
+
+
 class SimBackend:
+    is_sim = True
+
     def __init__(self, cfg, scenario: str = "course", goal_x: float = 5000.0):
         self.cfg = cfg
+        self.scenario = scenario
+        self.faults = set()      # 고장 주입 (UI에서 켜고 끔): SIM_FAULTS 키
+        self.realtime = False    # True면 tick이 실제 시간만큼 기다림 (웹 UI용)
+        self._wall_next = None
         self.boxes = SCENARIOS[scenario] + WALLS
         self.goal_x = goal_x
         self.x, self.y, self.yaw = 0.0, 0.0, 0.0
@@ -114,6 +132,8 @@ class SimBackend:
     # ---------------- 센서 ----------------
     def lidar_points(self):
         c = self.cfg.lidar
+        if "lidar" in self.faults or not c.enabled:
+            return np.zeros((0, 2))
         pts = []
         for deg in range(0, 360, 1):
             a = math.radians(deg)
@@ -124,11 +144,13 @@ class SimBackend:
 
     def tof_mm(self):
         c = self.cfg.tof
-        return self._cast(c.x_mm, c.y_mm, 0.0, c.height_mm, c.max_range_mm) if c.enabled else None
+        if "tof" in self.faults or not c.enabled:
+            return None
+        return self._cast(c.x_mm, c.y_mm, 0.0, c.height_mm, c.max_range_mm)
 
     def vision_points(self):
         c = self.cfg.camera
-        if not c.enabled:
+        if not c.enabled or "camera" in self.faults:
             return np.zeros((0, 2))
         pts = []
         half = math.radians(c.hfov_deg / 2)
@@ -145,10 +167,28 @@ class SimBackend:
             d = self._cast(x, y, math.radians(a), us.height_mm, us.max_range_mm)
             vals.append(int(d) if d is not None else 0)
         pitch = 8.0 if (self.mode == MODE_CLIMB and self._overlap_low()) else 0.0
-        return OpenCRStatus(mode=self.mode, fault_mask=0, roll_deg=0.0, pitch_deg=pitch,
+        fault = 0b0011 if "wheel2" in self.faults else (0b0001 if "wheel" in self.faults else 0)
+        return OpenCRStatus(mode=self.mode, fault_mask=fault, roll_deg=0.0, pitch_deg=pitch,
                             yaw_rad=self.yaw, ultrasonic_mm=vals, stamp=self.t)
 
     def alive(self):
+        return "opencr" not in self.faults
+
+    def health(self):
+        def h(name, enabled):
+            if not enabled:
+                return {"enabled": False}
+            bad = name in self.faults
+            return {"enabled": True, "age": math.inf if bad else 0.0, "connected": not bad,
+                    "error": "시뮬레이션 고장 주입" if bad else "", "reconnects": 0}
+        c = self.cfg
+        return {"lidar": h("lidar", c.lidar.enabled), "camera": h("camera", c.camera.enabled),
+                "tof": h("tof", c.tof.enabled), "opencr": h("opencr", True)}
+
+    def set_fault(self, name: str, on: bool):
+        if name not in SIM_FAULTS:
+            return False
+        (self.faults.add if on else self.faults.discard)(name)
         return True
 
     # ---------------- 구동 ----------------
@@ -192,13 +232,17 @@ class SimBackend:
                     self.climbed += 1
             if self.t - self.climb_t0 > 14.0:
                 self.mode = MODE_NORMAL
-        if mode == 2:
+        if mode == 2 or "opencr" in self.faults:
+            v, w = 0.0, 0.0
+        if "stuck" in self.faults:  # 바퀴는 도는데 차체는 안 움직임
             v, w = 0.0, 0.0
 
         nyaw = self.yaw + w * dt
         nx = self.x + v * dt * math.cos(nyaw)
         ny = self.y + v * dt * math.sin(nyaw)
-        can_h = 2 * self.cfg.robot.eccentric_offset_mm if self.mode == MODE_CLIMB else 15.0
+        # 턱 넘기 모드이거나 이미 낮은 턱 위에 올라가 있으면(턱 넘다 멈춘 경우) 2e 높이까지 지나갈 수 있음
+        climbing = self.mode == MODE_CLIMB or self._overlap_low()
+        can_h = 2 * self.cfg.robot.eccentric_offset_mm if climbing else 15.0
         hit = self._hits(self._body_world(nx, ny, nyaw), can_h)
         if hit is None:
             self.x, self.y, self.yaw = nx, ny, nyaw
@@ -208,6 +252,18 @@ class SimBackend:
             self._in_collision = True
         self.t += dt
         self.traj.append((self.t, self.x, self.y, self.yaw, self.mode))
+        if len(self.traj) > 20000:
+            del self.traj[:10000]
+        if self.realtime:
+            now = time.monotonic()
+            self._wall_next = now if self._wall_next is None else self._wall_next + dt
+            delay = self._wall_next - now
+            if delay < -1.0:
+                self._wall_next = now
+            time.sleep(max(0.0, delay))
+
+    def true_pose(self):
+        return self.x, self.y, self.yaw
 
     def done(self):
         return self.x >= self.goal_x
