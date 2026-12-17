@@ -174,12 +174,12 @@ def test_speed_command_clamped():
 
 
 def test_gate_mode_in_sim(cfg):
-    """gate.enabled: 시뮬레이터 상자(라이다 + 웹캠 점) 앞에서 오른쪽 60° 돌아 비켜 감, 충돌 없음."""
+    """gate.enabled: 시뮬레이터 소화기(라이다 + 웹캠 점) 앞에서 오른쪽 50° 돌아 비켜 감, 충돌 없음."""
     cfg.gate.enabled = True
-    cfg.camera.detect = "blue"          # 시뮬레이터 웹캠 점 = 색 물체로 취급
-    m, b = go(cfg, "tall_box", [(0.1, lambda s: s.mission.submit({"cmd": "start"}))], 12)
+    cfg.camera.detect = "red"           # 시뮬레이터 웹캠 점 = 색 물체로 취급
+    m, b = go(cfg, "extinguisher", [(0.1, lambda s: s.mission.submit({"cmd": "start"}))], 12)
     log = msgs(m)
-    assert "게이트: 색 장애물" in log and "오른쪽으로 60" in log, log
+    assert "게이트: 색 장애물" in log and "오른쪽으로 50" in log, log
     assert b.collisions == 0
     assert min(y for _, _, y, *_ in b.traj) < -150, "오른쪽으로 안 감"
 
@@ -187,9 +187,9 @@ def test_gate_mode_in_sim(cfg):
 def test_retrace_return_after_delivery(cfg):
     """물건 전달 시나리오: 게이트로 상자를 비켜 간 뒤 '복귀' → 수평 유지 ON, 180° 돌아 왔던 길로 출발점 도착."""
     cfg.gate.enabled = True
-    cfg.camera.detect = "blue"
+    cfg.camera.detect = "red"
     sent = []
-    m, b = go(cfg, "tall_box", [(0.1, lambda s: s.mission.submit({"cmd": "start"})),
+    m, b = go(cfg, "extinguisher", [(0.1, lambda s: s.mission.submit({"cmd": "start"})),
                                 (14.0, lambda s: (sent.extend(s.mission.ocr_out), s.mission.submit({"cmd": "return"})))], 60)
     log = msgs(m)
     assert "복귀: 수평 유지 ON" in log and "180° 회전" in log and "왔던 길 되짚기" in log, log

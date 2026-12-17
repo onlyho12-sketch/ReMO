@@ -1,4 +1,4 @@
-"""게이트 회피: 색 + 라이다 AND, 오른쪽 60 → 왼쪽 120 → 뒤, 도는 동안 판단 안 함."""
+"""게이트 회피: 색 + 라이다 AND, 오른쪽 50 → 왼쪽 100 → 뒤, 도는 동안 판단 안 함."""
 import math
 
 import numpy as np
@@ -7,12 +7,12 @@ from remo_nav.config import load_config
 from remo_nav.gate import CRUISE, FAIL, TURN, GateNav
 
 
-def wall_at(heading_deg, dist_mm, yaw, half_l=160.0):
-    """로봇 (0,0) 에서 world 방향 heading 쪽 dist(범퍼 기준) 에 있는 폭 300mm 물체 → 로봇 좌표 점."""
+def wall_at(heading_deg, dist_mm, yaw, half_l=160.0, width=160.0):
+    """로봇 (0,0) 에서 world 방향 heading 쪽 dist(범퍼 기준) 에 있는 폭 width(소화기 ≈160mm) 물체 → 로봇 좌표 점."""
     a = math.radians(heading_deg)
     cx, cy = (half_l + dist_mm) * math.cos(a), (half_l + dist_mm) * math.sin(a)
     px, py = -math.sin(a), math.cos(a)
-    pts = np.array([[cx + t * px, cy + t * py] for t in np.linspace(-150, 150, 13)])
+    pts = np.array([[cx + t * px, cy + t * py] for t in np.linspace(-width / 2, width / 2, 9)])
     c, s = math.cos(-yaw), math.sin(-yaw)
     return pts @ np.array([[c, s], [-s, c]])
 
@@ -41,22 +41,22 @@ def run(obstacles, color_on=True, steps=400, dt=0.1):
 
 
 def test_right_first():
-    g, yaw, _ = run([(0, 200)])                       # 정면만 막힘 → 오른쪽 60
-    assert g.state == CRUISE and abs(math.degrees(g.H) + 60) < 6
+    g, yaw, _ = run([(0, 200)])                       # 정면만 막힘 → 오른쪽 50
+    assert g.state == CRUISE and abs(math.degrees(g.H) + 50) < 6
 
 
-def test_right_blocked_goes_left_60():
-    g, yaw, _ = run([(0, 200), (-60, 200)])           # 정면 + 오른쪽 막힘 → 왼쪽으로 120 = 처음 기준 왼쪽 60
-    assert g.state == CRUISE and abs(math.degrees(g.H) - 60) < 6
+def test_right_blocked_goes_left_50():
+    g, yaw, _ = run([(0, 200), (-50, 200)])           # 정면 + 오른쪽 막힘 → 왼쪽으로 100 = 처음 기준 왼쪽 50
+    assert g.state == CRUISE and abs(math.degrees(g.H) - 50) < 6
 
 
 def test_both_blocked_turns_back():
-    g, yaw, _ = run([(0, 200), (60, 200), (-60, 200)])
+    g, yaw, _ = run([(0, 200), (50, 200), (-50, 200)])
     assert g.state == CRUISE and abs(abs(math.degrees(g.H)) - 180) < 6
 
 
 def test_all_blocked_stops():
-    g, yaw, _ = run([(0, 200), (60, 200), (-60, 200), (180, 200)])
+    g, yaw, _ = run([(0, 200), (50, 200), (-50, 200), (180, 200)])
     assert g.state == FAIL
 
 
@@ -76,14 +76,14 @@ def test_no_obstacle_check_while_turning(monkeypatch):
     monkeypatch.setattr(g, "blocked", lambda *a: calls.append(1) or True)
     monkeypatch.setattr(g, "color_front", lambda *a: calls.append(1) or True)
     for k in range(5):                                    # 도는 중: 장애물이 보여도 판단 안 함
-        cmd = g.step(wall_at(0, 100, -0.2 * k), wall_at(0, 100, -0.2 * k), -0.2 * k, 0.1 * (k + 1))
+        cmd = g.step(wall_at(0, 100, -0.15 * k), wall_at(0, 100, -0.15 * k), -0.15 * k, 0.1 * (k + 1))
         assert cmd.state == TURN and cmd.w < 0           # 오른쪽 회전
     assert calls == []
 
 
 def test_new_heading_is_new_base():
     g, _, _ = run([(0, 200)])
-    assert abs(math.degrees(g.H) + 60) < 6
+    assert abs(math.degrees(g.H) + 50) < 6
     yaw = g.H
-    g.step(wall_at(-60, 200, yaw), wall_at(-60, 200, yaw), yaw, 100.0)   # 새 방향에서 또 막힘
-    assert g.state == TURN and abs(math.degrees(g.target) + 120) < 1     # 새 방향 기준 오른쪽 60
+    g.step(wall_at(-50, 200, yaw), wall_at(-50, 200, yaw), yaw, 100.0)   # 새 방향에서 또 막힘
+    assert g.state == TURN and abs(math.degrees(g.target) + 100) < 1     # 새 방향 기준 오른쪽 50
