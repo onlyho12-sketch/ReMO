@@ -33,6 +33,7 @@ class Scene:
     front_tall_mm: float   # 정면 통로에서 넘을 수 없는 장애물까지 거리 (범퍼 기준)
     front_any_mm: float    # 정면 통로에서 가장 가까운 장애물까지 거리
     front_class: str       # clear / low / tall
+    color_pts: np.ndarray = None   # 이번 프레임 웹캠 점 (기억 없음). 색 모드면 색 물체만 → 게이트가 씀
 
 
 def corridor_clearance(pts: np.ndarray, heading: float, half_w: float, front_offset: float) -> float:
@@ -120,6 +121,9 @@ class Perception:
         self.half_l = cfg.robot.length_mm / 2
         self.tof_half_fov = math.radians(getattr(cfg.tof, "fov_deg", 25) / 2)
         self.promote_r = 250.0
+        # camera.detect: blue / orange / blue,orange → 웹캠이 본 색 물체만 장애물. 라이다는 부딪히기 직전 안전용으로만
+        self.blue_only = str(getattr(cfg.camera, "detect", "floor")).lower().strip() != "floor"
+        self.lidar_guard = float(getattr(cfg.camera, "blue_lidar_guard_mm", 250))
 
     def update(self, lidar_pts, tof_mm, vision_pts, status, v_cmd, dt, now) -> Scene:
         cfg = self.cfg
@@ -154,6 +158,9 @@ class Perception:
         self.tall_mem.add(self.odo.to_world(np.vstack([tof_pt, promoted])), now)
         self.any_mem.add(self.odo.to_world(np.vstack([vision_pts, us_pts])), now)
 
+        if self.blue_only:
+            return self._blue_scene(lidar_pts, vision_pts, now)
+
         mem_tall = self._outside_body(self.odo.to_robot(self.tall_mem.pts))
         mem_any = self._outside_body(self.odo.to_robot(self.any_mem.pts))
         tall_pts = np.vstack([lidar_pts, tof_pt, mem_tall])
@@ -162,7 +169,26 @@ class Perception:
         ft = corridor_clearance(tall_pts, 0.0, self.half_w, self.half_l)
         fa = corridor_clearance(all_pts, 0.0, self.half_w, self.half_l)
         cls = self._classify(all_pts, ft, fa)
-        return Scene(tall_pts, all_pts, ft, fa, cls)
+        return Scene(tall_pts, all_pts, ft, fa, cls, vision_pts)
+
+    def _blue_scene(self, lidar_pts, vision_pts, now) -> Scene:
+        """파란 물체만 돌아가는 모드.
+
+        - 웹캠 파란 점 = 넘을 수 없음(돌아감). 시야(±30°) 밖으로 나가도 10초 기억 → 옆을 지날 때 안 박음
+        - 라이다 점은 차체에서 lidar_guard mm 안에 들어온 것만 (벽·사람에 박기 직전 안전망). 0 이면 라이다 안 씀
+        - 낮은 턱 넘기 판단은 안 함 (모든 장애물 = 돌아감)
+        """
+        self.tall_mem.add(self.odo.to_world(vision_pts), now)
+        mem = self._outside_body(self.odo.to_robot(self.tall_mem.pts))
+        guard = np.zeros((0, 2))
+        if self.lidar_guard > 0 and lidar_pts.size:
+            near = (np.abs(lidar_pts[:, 0]) <= self.half_l + self.lidar_guard) & \
+                   (np.abs(lidar_pts[:, 1]) <= self.cfg.robot.width_mm / 2 + self.lidar_guard)
+            guard = lidar_pts[near]
+        pts = np.vstack([guard, vision_pts, mem])
+        ft = corridor_clearance(pts, 0.0, self.half_w, self.half_l)
+        cls = CLEAR if ft >= self.cfg.safety.slow_distance_mm else TALL
+        return Scene(pts, pts, ft, ft, cls, vision_pts)
 
     def _outside_body(self, pts):
         """기억 속 점 중 차체 아래에 깔린 것(이미 넘고 있는 턱)은 제외."""

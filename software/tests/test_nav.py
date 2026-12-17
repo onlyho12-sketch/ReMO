@@ -140,3 +140,23 @@ def test_two_sensor_climb_off_avoids_all(cfg2):
     b = SimBackend(cfg2, "low_step")
     run(cfg2, b, max_time=60, verbose=False)
     assert b.collisions == 0 and b.climbed == 0
+
+
+def test_blue_only_scene():
+    """blue 모드: 웹캠 파란 점은 돌아갈 장애물, 멀리 있는 라이다 점(벽 등)은 무시, 가까운 라이다 점만 안전망."""
+    import numpy as np
+    from remo_nav.config import load_config
+    from remo_nav.perception import TALL, CLEAR, Perception
+    cfg = load_config()
+    cfg.camera.detect = "blue"
+    p = Perception(cfg)
+    far_wall = np.array([[900.0, y] for y in range(-300, 301, 50)])
+    sc = p.update(far_wall, None, np.zeros((0, 2)), None, 0.0, 0.1, 0.0)
+    assert sc.front_class == CLEAR and len(sc.tall_pts) == 0
+    blue = np.array([[600.0, -40.0], [600.0, 0.0], [600.0, 40.0]])
+    sc = p.update(far_wall, None, blue, None, 0.0, 0.1, 0.1)
+    assert sc.front_class == TALL and len(sc.tall_pts) >= 3
+    p2 = Perception(cfg)
+    close = np.array([[cfg.robot.length_mm / 2 + 100.0, 0.0]])
+    sc = p2.update(close, None, np.zeros((0, 2)), None, 0.0, 0.1, 0.0)
+    assert sc.front_class == TALL                                     # 박기 직전 라이다 점은 봄
