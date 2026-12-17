@@ -64,7 +64,7 @@ tof:
 
 camera:
   enabled: true
-  detect: floor            # floor = 바닥과 색이 다른 것 전부 / blue, orange, blue,orange = 그 색 물체만 장애물
+  detect: floor            # floor = 바닥과 색이 다른 것 전부 / blue, orange, red (쉼표로 여러 개) = 그 색 물체만 장애물
   blue_h_min: 95           # blue 모드 색 범위 (OpenCV HSV, H 0~180). 파랑 ≈ 100~125. 하늘색까지면 85, 남색까지면 135
   blue_h_max: 130
   blue_s_min: 90           # 채도 이보다 낮으면(회색·흰색·반사) 제외. 파란 물체를 놓치면 60 으로
@@ -73,6 +73,10 @@ camera:
   orange_h_max: 22
   orange_s_min: 120
   orange_v_min: 80
+  red_h_min: 170           # 빨강 (소화기 등). H 가 0 을 넘어 둘러감: 170~180 그리고 0~8
+  red_h_max: 8             # 주황빛 빨강까지 잡으려면 12, 분홍빛까지면 red_h_min 160
+  red_s_min: 120
+  red_v_min: 70
   blue_lidar_guard_mm: 250 # blue 모드에서 라이다는 차체 이 거리 안에 들어온 것만 봄 (벽·사람에 박기 직전 안전망). 0 = 라이다 안 씀
   device: 0                # /dev/video0
   width: 320

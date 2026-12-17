@@ -123,3 +123,21 @@ def test_orange_and_blue_mode():
     assert sum(d is not None for d in hits[:5]) >= 3
     cfg_b = SimpleNamespace(**{**vars(CFG), "detect": "blue"})
     assert sum(d is not None for d in band_hits(img, cfg_b, cv2)) == 0  # 파랑만이면 주황 무시
+
+
+def test_red_wraps_hue():
+    """빨강(소화기): HSV H 가 0 근처 양쪽(진빨강 ~178, 주홍빨강 ~3) 둘 다 잡고, 파랑·회색은 무시."""
+    from types import SimpleNamespace
+    from remo_nav.vision import band_hits, color_mask, detect_colors
+    cfg = SimpleNamespace(**{**vars(CFG), "detect": "blue,orange,red"})
+    assert detect_colors(cfg) == ["blue", "orange", "red"]
+    red_only = SimpleNamespace(**{**vars(CFG), "detect": "red"})
+    img = floor(3)
+    cv2.rectangle(img, (40, 40), (90, 200), (40, 20, 200), -1)    # 진빨강 (H≈176)
+    cv2.rectangle(img, (130, 40), (180, 200), (10, 30, 210), -1)  # 주홍빨강 (H≈3)
+    cv2.rectangle(img, (230, 40), (300, 200), (200, 80, 20), -1)  # 파랑
+    m = color_mask(img, red_only, cv2)[1]
+    assert m[30:90, 22:43].mean() > 0.6 and m[30:90, 67:88].mean() > 0.6
+    assert m[30:90, 118:148].mean() < 0.05                         # 파랑 무시
+    hits = band_hits(img, red_only, cv2)
+    assert sum(d is not None for d in hits) >= 3

@@ -176,6 +176,8 @@ def _clean(mask, cfg, cv2):
 COLOR_DEFAULTS = {
     "blue":   {"h_min": 95, "h_max": 130, "s_min": 90,  "v_min": 40},
     "orange": {"h_min": 5,  "h_max": 22,  "s_min": 120, "v_min": 80},
+    # 빨강은 H 가 0 근처라 양쪽 끝(170~180, 0~8)에 걸침 → h_min > h_max 면 '둘러서' 봄
+    "red":    {"h_min": 170, "h_max": 8,  "s_min": 120, "v_min": 70},
 }
 
 
@@ -199,7 +201,9 @@ def color_mask(frame, cfg, cv2, names=None):
     for n in names:
         d = COLOR_DEFAULTS[n]
         g = lambda k: getattr(cfg, f"{n}_{k}", d[k])
-        m |= (h >= g("h_min")) & (h <= g("h_max")) & (s >= g("s_min")) & (v >= g("v_min"))
+        lo, hi = g("h_min"), g("h_max")
+        hue = ((h >= lo) & (h <= hi)) if lo <= hi else ((h >= lo) | (h <= hi))   # 빨강: 0 을 넘어 둘러감
+        m |= hue & (s >= g("s_min")) & (v >= g("v_min"))
     return small, _clean(m.astype(np.uint8), cfg, cv2)
 
 
